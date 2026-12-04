@@ -126,6 +126,28 @@ const rapidIntoStock: StageRule<"move"> = {
 }
 
 /**
+ * The cutting moves stay where the plate's machine reaches: its kit's work area, placed from the
+ * plate's work origin. The design rule check tests it on the whole program (`checkDesignRules`),
+ * as the rule needs the plate's setup, which a single move does not carry.
+ */
+export const cutsInWorkArea: StageRule<"move"> = {
+  id: "work-area",
+  stage: "move",
+  label: "Cuts within the work area",
+  description:
+    "A cutting move must stay within the machine's work area, placed from the plate's work origin; beyond it the machine stops at its travel limits mid-cut.",
+  severity: "error",
+  configurable: true,
+  test: () => true,
+  locate: () => [],
+  explain: () => ({
+    problem: "cuts outside the machine's work area",
+    advice:
+      "Move the work origin or the toolpath so the cuts stay within the work area.",
+  }),
+}
+
+/**
  * The rules a plate's moves keep where they reach into the stock: the project's limits on feed,
  * plunge and depth, a turning spindle, and no rapid move into it.
  */
@@ -136,4 +158,5 @@ export const MOVE_RULES: readonly StageRule<"move">[] = [
   maxDepthUnderStock,
   spindleStoppedWhileCutting,
   rapidIntoStock,
+  cutsInWorkArea,
 ]
