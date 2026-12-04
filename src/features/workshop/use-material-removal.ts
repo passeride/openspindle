@@ -39,7 +39,7 @@ function removalInput(
   const stock = plate.setup.stock
   if (!stock)
     return { input: null, problem: "Specify stock dimensions in Guided setup." }
-  if (program.unreadable)
+  if (program.unreadable || program.invalidArcs)
     return {
       input: null,
       problem:
