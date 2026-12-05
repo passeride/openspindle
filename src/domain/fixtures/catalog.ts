@@ -1,3 +1,4 @@
+import type { StoredAnchorSetup } from "@/domain/anchors/stored-anchors"
 import { machineId } from "@/machine/contract"
 import {
   boxCorners,
@@ -14,8 +15,9 @@ import type {
   FixtureModel,
 } from "@/domain/fixtures/definitions"
 import { boxMountPoints } from "@/domain/fixtures/mount-points"
+import type { Point3 } from "@/domain/primitives"
 import type { MountPoint } from "@/domain/fixtures/mount-points"
-import type { Fixture } from "./fixture"
+import type { Chuck, Clamping, Fixture } from "./fixture"
 import type { FixtureKit } from "./fixture-kit"
 import { MakeraZ1 } from "./makera-z1/makera-z1"
 
@@ -100,6 +102,24 @@ export function fixtureModelMountPoints(
 }
 
 /**
+ * The chuck of the fixture whose bundled model a model draws, its jaws in the model's frame;
+ * null for any other model, or one a definition gave another origin or turned.
+ */
+export function fixtureModelChuck(model: FixtureModel): Chuck | null {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  if (!fixture?.chuck) return null
+  const same = (a?: readonly number[], b?: readonly number[]) =>
+    (a ?? [0, 0, 0]).every((value, axis) => value === (b ?? [0, 0, 0])[axis])
+  if (
+    !same(model.offset, fixture.model.offset) ||
+    !same(model.orientation, fixture.model.orientation)
+  )
+    return null
+  return fixture.chuck
+}
+
+/**
  * The boxes a fixture model is solid in, in its frame: those of the fixture whose bundled model
  * it draws (moved with the model when a definition gave it another origin or turned its mesh),
  * else its box.
@@ -126,6 +146,71 @@ export function fixtureModelSolids(
 }
 
 /**
+ * A clamping face in a fixture model's frame: opposite corners of it, its foot at one end of its
+ * bottom and its head at the other end of its top.
+ */
+export type ClampFace = {
+  readonly foot: Point3
+  readonly head: Point3
+  /** How far a chuck's jaws hold the stock along the axis from its seat. */
+  readonly depth?: number
+}
+
+/**
+ * How a fixture model clamps the stock, in its frame: its clamping faces (lowest first), the way
+ * they look, and whether it closes on the stock, from its bundled fixture's `clamping` (moved
+ * and turned with the model when a definition gave it another origin or turned it); null if it
+ * does not clamp.
+ */
+export function fixtureModelClamping(model: FixtureModel): {
+  readonly faces: readonly ClampFace[]
+  readonly look: Point3
+  readonly closes: boolean
+  readonly holds: Clamping["holds"]
+} | null {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  const clamping = fixture?.clamping
+  if (!fixture || !clamping) return null
+  const [low, high] = clamping.span
+  const pointAt = (at: number, across: number, z: number): Point3 => {
+    const point: Point3 = [0, 0, z]
+    point[clamping.axis] = at
+    point[1 - clamping.axis] = across
+    return point
+  }
+  const [first] = clamping.faces
+  const points = [
+    pointAt(first.at + clamping.facing, low, first.from),
+    ...clamping.faces.flatMap(({ at, from, to }) => [
+      pointAt(at, low, from),
+      pointAt(at, high, to),
+    ]),
+  ].map((position, index) => ({ id: `point-${index}`, name: "Face", position }))
+  const [ahead, ...ends] = inModelFrame(points, fixture.model, model).map(
+    (point) => point.position
+  )
+  const faces = clamping.faces.map(({ depth }, index) => ({
+    foot: ends[index * 2],
+    head: ends[index * 2 + 1],
+    ...(depth === undefined ? {} : { depth }),
+  }))
+  return {
+    faces,
+    look: ahead.map((value, axis) => value - faces[0].foot[axis]) as Point3,
+    closes: clamping.closes,
+    holds: clamping.holds,
+  }
+}
+
+/** Whether a fixture model stands in other fixtures' holes: its bundled fixture's (`fitsInHoles`). */
+export function fixtureModelFitsInHoles(model: FixtureModel) {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  return fixture?.fitsInHoles ?? false
+}
+
+/**
  * How shiny a fixture model is drawn: the finish of the fixture whose bundled model it draws;
  * null for other models, which are drawn as their kind is.
  */
@@ -148,3 +233,16 @@ export function definitionFinish(definition: FixtureDefinition): SurfaceFinish {
 
 /** How a fixture of a metal kind is drawn without a finish or material of its own. */
 const FIXTURE_METAL: SurfaceFinish = { metalness: 0.5, roughness: 0.55 }
+
+/**
+ * Where the machine's configuration has a fixture on the bed, by a plate's anchors: its bundled
+ * fixture's (`Fixture.registeredPosition`); null for one placed anywhere.
+ */
+export function fixtureRegisteredPosition(
+  model: FixtureModel | null | undefined,
+  anchors: StoredAnchorSetup
+) {
+  const fixture =
+    model?.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  return fixture?.registeredPosition(anchors) ?? null
+}

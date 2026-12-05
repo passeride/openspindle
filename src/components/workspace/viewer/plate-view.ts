@@ -11,7 +11,8 @@ import { removalSurfaces } from "./removal-surface"
 import { Line2 } from "three/addons/lines/webgpu/Line2.js"
 import { LineGeometry } from "three/addons/lines/LineGeometry.js"
 import { SeeThroughLineMaterial } from "./see-through-line"
-import { definitionFinish } from "@/domain/fixtures/catalog"
+import { definitionFinish, fixtureModelChuck } from "@/domain/fixtures/catalog"
+import { jawTravel } from "@/domain/plate/workholding"
 import {
   SURFACE_FINISHES,
   surfaceMaterialOf,
@@ -607,6 +608,11 @@ export class PlateView {
   >
   /** Each drawn fixture's placed group, by instance id. */
   private readonly fixtureGroups = new Map<string, THREE.Group>()
+  /** Each drawn chuck's jaws, by its instance id: what each slides in, and which way. */
+  private readonly fixtureJaws = new Map<
+    string,
+    readonly { readonly group: THREE.Group; readonly slide: Point3 }[]
+  >()
   /** The selected item's box outline. */
   private readonly outline = new THREE.Group()
   private readonly markers: SetupMarkers
@@ -679,6 +685,7 @@ export class PlateView {
     )
     this.buildSetup(plate)
     this.loadFixtures(plate)
+    this.placeJaws()
     this.place(placement)
     this.applyPresentation()
   }
@@ -702,6 +709,7 @@ export class PlateView {
     this.preview = null
     this.buildSetup(plate)
     if (!samePlate(previous, plate, ["fixtures"])) this.loadFixtures(plate)
+    this.placeJaws()
     this.path.update(plate)
     this.applyPresentation()
     this.renderOutline()
@@ -868,6 +876,7 @@ export class PlateView {
     this.fixtureGeometries = []
     this.fixtures.clear()
     this.fixtureGroups.clear()
+    this.fixtureJaws.clear()
     for (const instance of plate.fixtures ?? []) {
       const model = instance.definition.model
       if (!instance.enabled || !model) continue
@@ -917,12 +926,52 @@ export class PlateView {
     placed.visible = !this.presentation.hiddenFixtures.includes(instance.id)
     this.fixtureGroups.set(instance.id, placed)
     this.fixtures.add(placed)
+    if (template) this.addJaws(instance, model, material, placed)
     // A selected fixture that loads shows selected by its colour rather than its box.
     const selected = this.selectedItem
     if (selected?.kind === "fixture" && selected.id === instance.id)
       this.renderOutline()
     // A fixture that loads while it is dragged starts where the drag has it.
     this.applyPreview()
+    this.context.invalidate()
+  }
+
+  /** A chuck's jaws, each loaded into a group of its own in the fixture's, which slides it. */
+  private addJaws(
+    instance: FixtureInstance,
+    model: FixtureModel,
+    material: THREE.Material,
+    placed: THREE.Group
+  ) {
+    const chuck = fixtureModelChuck(model)
+    if (!chuck) return
+    const generation = this.fixtureGeneration
+    const jaws = chuck.jaws.map((jaw) => {
+      const group = new THREE.Group()
+      placed.add(group)
+      void this.context.assets.fixture(jaw.source).then((template) => {
+        if (!template || generation !== this.fixtureGeneration) return
+        group.add(fixtureMesh(model, template, material))
+        this.context.invalidate()
+      })
+      return { group, slide: jaw.slide }
+    })
+    this.fixtureJaws.set(instance.id, jaws)
+    this.placeJaws()
+  }
+
+  /** Slides each chuck's jaws onto the plate's stock. */
+  private placeJaws() {
+    const plate = this.current
+    for (const [id, jaws] of this.fixtureJaws) {
+      const instance = plate.fixtures?.find((item) => item.id === id)
+      if (!instance) continue
+      const travel = jawTravel(instance, plate)
+      jaws.forEach(({ group, slide }, index) => {
+        const by = travel[index] ?? 0
+        group.position.set(slide[0] * by, slide[1] * by, slide[2] * by)
+      })
+    }
     this.context.invalidate()
   }
 

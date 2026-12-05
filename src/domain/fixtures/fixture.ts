@@ -2,11 +2,63 @@ import type {
   FixtureBounds,
   FixtureDefinition,
   FixtureKind,
+  FixtureMeshSource,
   FixtureModel,
 } from "@/domain/fixtures/definitions"
 import type { Point3 } from "@/domain/nc/gcode"
 import type { MountPoint } from "@/domain/fixtures/mount-points"
 import type { Finish } from "./machine-bed"
+import type { StoredAnchorSetup } from "@/domain/anchors/stored-anchors"
+
+/**
+ * How a fixture clamps the stock (`Fixture.clamping`): its clamping faces, each at `at` along
+ * `axis` of its frame (0 X, 1 Y), all looking the way `facing` says along that axis.
+ *
+ * - `holds: "sides"`, as a vise's jaws do: each face runs from `from` to `to` up its Z and spans
+ *   `span` across the axis. Stock meets the highest face it stands at, such as a stepped jaw's
+ *   set-back top for stock on its step.
+ * - `holds: "end"`, as a 4th axis's chuck and tailstock do: the stock turns about a rotation axis
+ *   along `axis`, at `span[0]` across it and `from` up (`to` and `span[1]` the same). Each face is
+ *   a seat the stock's end stands against, a chuck's jaws holding it `depth` along the axis from
+ *   there (none for a tailstock's centre); stock meets the seat nearest its end, such as one of
+ *   reversed jaws' steps.
+ *
+ * `closes`: it moves onto the stock, as a vise's movable jaw and a tailstock do
+ * (plate/closing-fixtures.ts); a fixed jaw and a chuck do not.
+ */
+export type Clamping = {
+  readonly holds: "sides" | "end"
+  readonly axis: 0 | 1
+  readonly facing: 1 | -1
+  readonly closes: boolean
+  readonly span: readonly [number, number]
+  readonly faces: readonly {
+    readonly at: number
+    readonly from: number
+    readonly to: number
+    readonly depth?: number
+  }[]
+}
+
+/**
+ * A chuck's jaws, which slide out from its rotation axis onto the stock (the axis runs along X
+ * of the fixture's frame through `axis`, its Y and Z). Each jaw is a model of its own, in the
+ * same frame as the fixture's, drawn where it is at rest; it slides along `slide` (a unit
+ * direction from the axis) until its grip meets the stock. Its grip is its steps along the axis,
+ * each the stretch of X it holds over and how far from the axis it is at rest.
+ */
+export type Chuck = {
+  readonly axis: readonly [number, number]
+  readonly jaws: readonly {
+    readonly source: FixtureMeshSource
+    readonly slide: Point3
+    readonly steps: readonly {
+      readonly from: number
+      readonly to: number
+      readonly radius: number
+    }[]
+  }[]
+}
 
 /**
  * A fixture Spinnvill implements: what it is, how it is drawn, where a new plate puts it and
@@ -44,6 +96,30 @@ export abstract class Fixture {
    * by the model, like its points. Null: its model's box.
    */
   get solids(): readonly FixtureBounds[] | null {
+    return null
+  }
+
+  /**
+   * Whether it stands in other fixtures' holes, as a dowel pin does in the bed's and a
+   * bracket's: their boxes do not show their holes, so it is not taken to overlap them.
+   */
+  readonly fitsInHoles: boolean = false
+
+  /**
+   * How it clamps the stock, as a vise's jaws do: its clamping faces, and whether it closes on
+   * the stock (`Clamping`). Plates keep a closing one on the stock while it follows it, and the
+   * workholding checks measure the stock's grip against the faces. Null: it does not clamp.
+   */
+  readonly clamping: Clamping | null = null
+  /** Its chuck's jaws, which close on the stock; null for a fixture without them. */
+  readonly chuck: Chuck | null = null
+
+  /**
+   * Where the machine's configuration has it on the bed, by the plate's anchors, as a machine
+   * keeps its 4th axis module where its own probing expects it; null for a fixture placed
+   * anywhere. A plate places it there when it is added.
+   */
+  registeredPosition(_anchors: StoredAnchorSetup): Point3 | null {
     return null
   }
 

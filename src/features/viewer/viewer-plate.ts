@@ -10,6 +10,8 @@ import { toolShape } from "@/domain/tools/tool-shape"
 import type { Tool } from "@/domain/tools/tool"
 import { anchorDisplayName, bedAnchors } from "@/domain/anchors/stored-anchors"
 import { machineProgram } from "@/app/workspace/machine-program"
+import { inStockFrame } from "@/domain/nc/rotary"
+import { workRotaryAxis } from "@/domain/plate/workholding"
 import type { RuleSettings } from "@/machine/contract"
 import { toolSetterPlacement } from "@/domain/fixtures/makera-z1/tool-setter-placement"
 
@@ -89,9 +91,16 @@ export function toViewerPlate(
   settings: RuleSettings = DEFAULT_RULE_SETTINGS
 ): ViewerPlate {
   const cached = viewerPlates.get(plate)
-  const machineProgramOf = machine ?? machineProgram(plate, compiled.program)
+  // On a 4th axis, the moves are drawn on the stock as it stands at A 0.
+  const axis = workRotaryAxis(plate.setup)
+  const onStock = (program: GCodeProgram) =>
+    axis ? inStockFrame(program, axis) : program
+  const program = onStock(compiled.program)
+  const machineProgramOf = onStock(
+    machine ?? machineProgram(plate, compiled.program)
+  )
   if (
-    cached?.viewerPlate.program === compiled.program &&
+    cached?.viewerPlate.program === program &&
     cached.viewerPlate.machineProgram === machineProgramOf &&
     cached.library === library &&
     cached.settings === settings
@@ -110,7 +119,7 @@ export function toViewerPlate(
         : []
     }),
     name: plate.name,
-    program: compiled.program,
+    program,
     machineProgram: machineProgramOf,
     tools: toolRuns(plate, compiled, library),
     toolpathBounds: toolpath.ok ? toolpath.bounds : null,

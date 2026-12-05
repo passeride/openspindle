@@ -19,9 +19,12 @@ import {
   Field,
   FieldDescription,
   FieldGroup,
+  FieldLabel,
   FieldLegend,
   FieldSet,
 } from "@/components/ui/field"
+import { Switch } from "@/components/ui/switch"
+import { Hint } from "@/components/workspace/hint"
 import { Toggle } from "@/components/ui/toggle"
 import { OptionSelect } from "@/components/option-select"
 import { PointFields } from "@/components/workspace/coordinate-input"
@@ -31,6 +34,7 @@ import type { ModelId } from "@/domain/models/model"
 import type { Plate, PlateSetup } from "@/domain/plate/plate"
 import type { FixturePatch } from "@/domain/plate/plate-fixtures"
 import { setupItemKey } from "@/domain/plate/setup-items"
+import { fixtureModelClamping } from "@/domain/fixtures/catalog"
 import type { SetupItemRef } from "@/domain/plate/setup-items"
 import type { WorkspaceCommand } from "@/domain/workspace/workspace"
 import { useModelLibrary } from "@/features/models/model-queries"
@@ -50,6 +54,9 @@ import { selectSetupItem, useArrangeSelection } from "../arrange/arrange-state"
 import { lockToggleCopy, toggleLock } from "../arrange/use-arrange-events"
 import { addFixtureToPlate, usePlateBedSetup } from "../fixtures/plate-fixtures"
 import { AnchorPlacementFields } from "./anchor-placement-fields"
+
+const CLOSES_ON_STOCK_HINT =
+  "Moves it onto the stock whenever the stock moves or changes size, as a vise's movable jaw closes on it. Moving it by hand turns this off."
 
 const FIXTURE_ANCHOR_HINT =
   "Where the fixture sits: its origin, the point of its model chosen beside this, in bed coordinates from Anchor 1 or relative to another stored anchor."
@@ -305,6 +312,24 @@ export function PlateFixturesPanel({ plate }: { plate: Plate }) {
                 disabled={locked}
                 onPlace={(patch) => update(instance.id, patch)}
               />
+              {instance.definition.model &&
+                fixtureModelClamping(instance.definition.model)?.closes && (
+                  <Field orientation="horizontal" data-disabled={locked}>
+                    <FieldLabel htmlFor={`${instance.id}-closes`}>
+                      <Hint text={CLOSES_ON_STOCK_HINT}>Close on stock</Hint>
+                    </FieldLabel>
+                    <Switch
+                      id={`${instance.id}-closes`}
+                      aria-label={`${name} closes on stock`}
+                      aria-description={CLOSES_ON_STOCK_HINT}
+                      checked={instance.followsStock !== false}
+                      disabled={locked}
+                      onCheckedChange={(checked) =>
+                        update(instance.id, { followsStock: checked })
+                      }
+                    />
+                  </Field>
+                )}
               <FieldSet>
                 <FieldLegend>Rotation</FieldLegend>
                 <PointFields

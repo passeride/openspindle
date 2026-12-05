@@ -1,3 +1,4 @@
+import { turnsRotary } from "@/domain/nc/rotary"
 import { useEffect, useMemo, useState } from "react"
 import { log } from "@/app/errors/log"
 import { toViewerPlate } from "@/features/viewer/viewer-plate"
@@ -65,7 +66,11 @@ export function useCutPrediction(
   const stock = subject ? programStock(subject.plate.setup) : null
   const stockKey = JSON.stringify(stock)
   const runs = plate?.tools ?? null
-  const source = plate?.program.source ?? null
+  // Predictions do not follow a 4th axis turning the stock.
+  const source =
+    subject && !turnsRotary(subject.compiled.program)
+      ? (plate?.program.source ?? null)
+      : null
   // Equal keys hold an equal stock.
   const request = useMemo<Request | null>(
     () =>
