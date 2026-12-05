@@ -23,6 +23,11 @@ export type MountFeature = "hole" | "slot" | "pin"
 
 export type MountPoint = z.infer<typeof MountPointSchema> & {
   readonly feature?: MountFeature
+  /**
+   * Stock placed on it stands with the middle of its left end there, rather than its front-left
+   * bottom corner: a chuck's seat on a rotation axis.
+   */
+  readonly centresStock?: true
 }
 
 export const MountPointsSchema = z

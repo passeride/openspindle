@@ -16,7 +16,7 @@ import type { PlateSetup } from "./plate"
  * then positioned by (`withInstanceOrigin`: it stays where it is). The origin changes first.
  */
 export type FixturePatch = Partial<
-  Pick<FixtureInstance, "position" | "rotation" | "relativeTo">
+  Pick<FixtureInstance, "position" | "rotation" | "relativeTo" | "followsStock">
 > & { readonly origin?: Point3 }
 
 const FULL = `A plate holds at most ${FIXTURE_LIMIT} fixtures.`
@@ -44,7 +44,8 @@ const samePlacement = (a: FixtureInstance, b: FixtureInstance) =>
   a.definition === b.definition &&
   samePoint(a.position, b.position) &&
   samePoint(a.rotation, b.rotation) &&
-  (a.relativeTo ?? null) === (b.relativeTo ?? null)
+  (a.relativeTo ?? null) === (b.relativeTo ?? null) &&
+  (a.followsStock ?? true) === (b.followsStock ?? true)
 
 /** The setup with one of its fixtures as `change` makes it, which may refuse. */
 function changeFixture(
