@@ -10,6 +10,7 @@ import type {
   RemovalCursor,
 } from "@/domain/tools/material-removal"
 import type { JobSubject } from "@/features/job/job-view"
+import { turnsRotary } from "@/domain/nc/rotary"
 import type { GCodeProgram } from "@/domain/nc/gcode"
 import type { Tool } from "@/domain/tools/tool"
 import { readNcBlock } from "@/machine/contract"
@@ -44,6 +45,11 @@ function removalInput(
       input: null,
       problem:
         "The preview omits unsupported program lines. Removal is unavailable.",
+    }
+  if (turnsRotary(program))
+    return {
+      input: null,
+      problem: "Removal does not follow a 4th axis turning the stock.",
     }
   if (program.segments.length > 50000)
     return {

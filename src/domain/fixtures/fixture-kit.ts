@@ -176,6 +176,14 @@ export abstract class FixtureKit {
    * drags it.
    */
   abstract readonly clearanceRetract: string
+  /**
+   * The heads of the screws its fixtures are screwed down with, by fastener: how wide and how
+   * tall each stands above what it holds down. A fastener without one (a dowel pin) stands in
+   * its holes.
+   */
+  readonly screwHeads: Readonly<
+    Record<string, { readonly diameter: number; readonly height: number }>
+  > = {}
   /** Optional spindle-off approach after a generated pattern's tool change. */
   readonly patternApproach: readonly string[] = []
   /** The markers the CAM made for the machine writes in its programs; null for none. */
