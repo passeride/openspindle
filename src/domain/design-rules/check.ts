@@ -20,6 +20,7 @@ import type { FixtureKit } from "../fixtures/fixture-kit"
 import { entersSetterClearance } from "../fixtures/makera-z1/setter-clearance"
 import { toolSetterClearance } from "../fixtures/makera-z1/design-rules"
 import { toolSetterPlacement } from "../fixtures/makera-z1/tool-setter-placement"
+import { setupOverlaps } from "../fixtures/solids"
 import { keptNcContext, kindOf } from "../operations/kinds"
 import type { Operation } from "../operations/operation"
 import { ownLine } from "../operations/toolpath-parts"
@@ -30,6 +31,8 @@ import { programSubject } from "../rules/stages"
 import type { MoveSubject, StageFailure } from "../rules/stages"
 import { isProbeSlot } from "../tools/tool-table"
 import { EPSILON, maxDepthUnderStock } from "./move-rules"
+import { setupOverlap } from "./setup-rules"
+import { workholdingFindings } from "./workholding-check"
 import {
   FRESH_START,
   IGNORE,
@@ -125,6 +128,19 @@ function toolRadii(plate: Plate, library: readonly Tool[]) {
   return (number: number) => radii.get(number) ?? radii.get(null) ?? 0
 }
 
+/** The compiled program as its machine's firmware runs it, its routines' moves among its own. */
+function placedProgram(plate: Plate, compiled: CompiledPlate) {
+  const kit = kitForPlate(plate)
+  const { program } = compiled
+  return kit.firmware
+    ? parseGCode(
+        program.source,
+        program.name,
+        kit.firmware.preview(firmwareSetup(plate, kit))
+      )
+    : program
+}
+
 function toolSetterViolation(
   plate: Plate,
   compiled: CompiledPlate,
@@ -141,15 +157,7 @@ function toolSetterViolation(
   const bottom = center[2] - plate.setup.workOrigin[2]
   const top = bottom + height
   const radii = toolRadii(plate, library)
-  const kit = kitForPlate(plate)
-  const { program } = compiled
-  const placed = kit.firmware
-    ? parseGCode(
-        program.source,
-        program.name,
-        kit.firmware.preview(firmwareSetup(plate, kit))
-      )
-    : program
+  const placed = placedProgram(plate, compiled)
   const hits = placed.segments.filter((segment) =>
     entersSetterClearance(
       segment,
@@ -191,6 +199,80 @@ function toolSetterViolation(
     lineCount: lines.length,
     lines: ranges,
   }
+}
+
+/**
+ * Where the plate's fixtures, its bed among them, and its stock take up the same space: one
+ * violation for each pair, marked by the box they share. They hold no program lines.
+ */
+function overlapViolations(
+  plate: Plate,
+  settings: RuleSettings
+): DesignRuleViolation[] {
+  const setting = ruleSetting(setupOverlap, settings)
+  if (setting.severity === "ignore") return []
+  const report = setting.severity === "error" ? error : warning
+  const { fixtures, stock, stockAnchor } = plate.setup
+  return setupOverlaps(fixtures, { stock, anchor: stockAnchor }).map(
+    ({ first, second, min, max }): DesignRuleViolation => ({
+      ...report(
+        ruleCode(setupOverlap.id),
+        `${first} and ${second} take up the same space.`,
+        {
+          subject: PLATE_SUBJECT,
+          places: [{ kind: "area", min, max }],
+        }
+      ),
+      rule: setupOverlap.id,
+      label: setupOverlap.label,
+      suggestion:
+        "Move one of them, or turn off the one that is not on the machine.",
+      lineCount: 0,
+      lines: [],
+    })
+  )
+}
+
+/**
+ * How the plate's stock is held, against the workholding rules (`workholdingFindings`): each
+ * finding a violation, with its program lines where it is about moves.
+ */
+function workholdingViolations(
+  plate: Plate,
+  compiled: CompiledPlate,
+  settings: RuleSettings,
+  library: readonly Tool[]
+): DesignRuleViolation[] {
+  const moves =
+    compiled.mode === "empty"
+      ? null
+      : {
+          segments: placedProgram(plate, compiled).segments,
+          origin: plate.setup.workOrigin,
+          radius: toolRadii(plate, library),
+        }
+  return workholdingFindings(plate, settings, moves).map(
+    ({ rule, message, suggestion, place, lines }): DesignRuleViolation => {
+      const report =
+        ruleSetting(rule, settings).severity === "error" ? error : warning
+      const ranges = coarsen(
+        lines.map((line): ProgramLines => ({ start: line, end: line })),
+        SHOWN_RANGES
+      )
+      return {
+        ...report(ruleCode(rule.id), message, {
+          subject: PLATE_SUBJECT,
+          ...(lines.length ? { line: lines[0], lines: ranges } : {}),
+          places: [place],
+        }),
+        rule: rule.id,
+        label: rule.label,
+        suggestion,
+        lineCount: lines.length,
+        lines: ranges,
+      }
+    }
+  )
 }
 
 /**
@@ -567,7 +649,11 @@ export function checkDesignRules(
           (order.get(diagnosticOperation(b)) ?? -1) ||
         ruleOrder.indexOf(a.rule) - ruleOrder.indexOf(b.rule)
     )
-  const programs = programViolations(plate, compiled, settings)
+  const programs = [
+    ...overlapViolations(plate, settings),
+    ...workholdingViolations(plate, compiled, settings, library),
+    ...programViolations(plate, compiled, settings),
+  ]
   const setter = toolSetterViolation(plate, compiled, settings, library)
   const checked = new Set(
     compiled.spans

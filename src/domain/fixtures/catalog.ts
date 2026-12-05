@@ -14,6 +14,7 @@ import type {
   FixtureModel,
 } from "@/domain/fixtures/definitions"
 import { boxMountPoints } from "@/domain/fixtures/mount-points"
+import type { Point3 } from "@/domain/primitives"
 import type { MountPoint } from "@/domain/fixtures/mount-points"
 import type { Fixture } from "./fixture"
 import type { FixtureKit } from "./fixture-kit"
@@ -123,6 +124,63 @@ export function fixtureModelSolids(
       )
     )
   })
+}
+
+/**
+ * A clamping face in a fixture model's frame: opposite corners of it, its foot at one end of its
+ * bottom and its head at the other end of its top.
+ */
+export type ClampFace = { readonly foot: Point3; readonly head: Point3 }
+
+/**
+ * How a fixture model clamps the stock, in its frame: its clamping faces (lowest first), the way
+ * they look, and whether it closes on the stock, from its bundled fixture's `clamping` (moved
+ * and turned with the model when a definition gave it another origin or turned it); null if it
+ * does not clamp.
+ */
+export function fixtureModelClamping(model: FixtureModel): {
+  readonly faces: readonly ClampFace[]
+  readonly look: Point3
+  readonly closes: boolean
+} | null {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  const clamping = fixture?.clamping
+  if (!fixture || !clamping) return null
+  const [low, high] = clamping.span
+  const pointAt = (at: number, across: number, z: number): Point3 => {
+    const point: Point3 = [0, 0, z]
+    point[clamping.axis] = at
+    point[1 - clamping.axis] = across
+    return point
+  }
+  const [first] = clamping.faces
+  const points = [
+    pointAt(first.at + clamping.facing, low, first.from),
+    ...clamping.faces.flatMap(({ at, from, to }) => [
+      pointAt(at, low, from),
+      pointAt(at, high, to),
+    ]),
+  ].map((position, index) => ({ id: `point-${index}`, name: "Face", position }))
+  const [ahead, ...ends] = inModelFrame(points, fixture.model, model).map(
+    (point) => point.position
+  )
+  const faces = clamping.faces.map((_, index) => ({
+    foot: ends[index * 2],
+    head: ends[index * 2 + 1],
+  }))
+  return {
+    faces,
+    look: ahead.map((value, axis) => value - faces[0].foot[axis]) as Point3,
+    closes: clamping.closes,
+  }
+}
+
+/** Whether a fixture model stands in other fixtures' holes: its bundled fixture's (`fitsInHoles`). */
+export function fixtureModelFitsInHoles(model: FixtureModel) {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  return fixture?.fitsInHoles ?? false
 }
 
 /**
