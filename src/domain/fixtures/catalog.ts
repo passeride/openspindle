@@ -14,6 +14,7 @@ import type {
   FixtureModel,
 } from "@/domain/fixtures/definitions"
 import { boxMountPoints } from "@/domain/fixtures/mount-points"
+import type { Point3 } from "@/domain/primitives"
 import type { MountPoint } from "@/domain/fixtures/mount-points"
 import type { Fixture } from "./fixture"
 import type { FixtureKit } from "./fixture-kit"
@@ -123,6 +124,49 @@ export function fixtureModelSolids(
       )
     )
   })
+}
+
+/**
+ * How a fixture model closes on the stock, in its frame: the foot of each clamping face, lowest
+ * first, and the way the faces look, from its bundled fixture's `closesOnStock` (moved and
+ * turned with the model when a definition gave it another origin or turned it); null if it
+ * does not.
+ */
+export function fixtureModelClosesOnStock(
+  model: FixtureModel
+): { readonly faces: readonly Point3[]; readonly look: Point3 } | null {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  const closes = fixture?.closesOnStock
+  if (!fixture || !closes) return null
+  const pointAt = (at: number, from: number): Point3 => {
+    const point: Point3 = [0, 0, from]
+    point[closes.axis] = at
+    return point
+  }
+  const [first] = closes.faces
+  const points = [
+    pointAt(first.at + closes.facing, first.from),
+    ...closes.faces.map(({ at, from }) => pointAt(at, from)),
+  ].map((position, index) => ({
+    id: `point-${index}`,
+    name: "Face",
+    position,
+  }))
+  const [ahead, ...faces] = inModelFrame(points, fixture.model, model).map(
+    (point) => point.position
+  )
+  return {
+    faces,
+    look: ahead.map((value, axis) => value - faces[0][axis]) as Point3,
+  }
+}
+
+/** Whether a fixture model stands in other fixtures' holes: its bundled fixture's (`fitsInHoles`). */
+export function fixtureModelFitsInHoles(model: FixtureModel) {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  return fixture?.fitsInHoles ?? false
 }
 
 /**

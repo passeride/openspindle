@@ -1,3 +1,4 @@
+import { withClosedFixtures } from "../plate/closing-fixtures"
 import type { HeightMap, RuleSettings } from "@/machine/contract"
 import type { StoredAnchorSetup } from "@/domain/anchors/stored-anchors"
 import type {
@@ -448,7 +449,8 @@ function updateSetup(
  * command brings in (plates, operations, sources, setups, groups, names) is held to the same
  * schemas storage checks on load, so nothing the workspace accepts is dropped on restart;
  * typed names are normalised rather than refused. Every plate a command brings in or changes,
- * opened projects' too, keeps the work origin its touch-off sets (`withTouchedWorkOrigin`).
+ * opened projects' too, keeps the work origin its touch-off sets (`withTouchedWorkOrigin`), and
+ * its fixtures that close on the stock, such as a vise's movable jaw, on it (`withClosedFixtures`).
  */
 export function applyCommand(
   state: WorkspaceState,
@@ -458,14 +460,24 @@ export function applyCommand(
   if (!result.ok || result.value === state) return result
   const { plates } = result.value
   const kept = plates.map((plate) =>
-    state.plates.includes(plate) ? plate : withTouchedWorkOrigin(plate)
+    state.plates.includes(plate)
+      ? plate
+      : withTouchedWorkOrigin(
+          withClosedFixtures(
+            state.plates.find((item) => item.id === plate.id),
+            plate
+          )
+        )
   )
   return kept.every((plate, index) => plate === plates[index])
     ? result
     : ok({ ...result.value, plates: kept })
 }
 
-/** What one command makes of the workspace, before plates keep their touched work origin. */
+/**
+ * What one command makes of the workspace, before plates keep their touched work origin and
+ * their closing fixtures on the stock.
+ */
 function commandResult(
   state: WorkspaceState,
   command: WorkspaceCommand

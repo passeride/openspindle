@@ -17,6 +17,7 @@ The design rules are the rules a project sets: the move rules and the program ru
 | Spindle stopped while cutting | `spindle-stopped-while-cutting` | A cutting move while the spindle is stopped (`M5`, or no `M3`/`M4` yet), or turns without a speed    | warning              |
 | Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning        |
 | Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                   | error          |
+| Overlapping fixtures and stock | `setup-overlap`               | Two enabled fixtures, or a fixture and the stock, taking up the same space on the bed                | warning        |
 
 Limits are from 1 to 100,000 mm/min for feeds and from 0 to 1,000 mm for depths. Feeds are the feeds the moves run at, `M220` overrides included.
 
@@ -24,6 +25,8 @@ The fixed tool setter clearance is available for Makera Z1 plates. Its Design Ru
 configure the cylinder's X and Y from Anchor 1, bottom Z, radius and height. The default is an
 error; changing it to a warning allows Run to continue, and Ignore disables the check. When the
 rule finds a move, the cylinder is shown in the 3D view with the affected program line.
+
+Overlapping fixtures and stock compares the solid boxes of the plate's enabled fixtures, its bed among them, and its stock, whether or not the plate has a program: a vise left on the MDF bed, or stock sunk into a vise's body. Boxes that only touch, such as stock on a bed or a jaw against stock, do not overlap; they must reach more than 0.05 mm into each other along every axis. A dowel pin stands in other fixtures' holes, which their boxes do not show, so it is checked against the stock alone, and stock is not checked against a rotary module, whose chuck grips it. Each pair that overlaps is reported once, and **Show** marks the box they share in the 3D view.
 
 ## Program rules
 
