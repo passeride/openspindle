@@ -58,9 +58,10 @@ export function PreviewTimelineBar({
     <>
       <Separator />
       <section className="shrink-0 px-4 py-3" aria-label="Program timeline">
+        {/* One line: a title or step that wrapped would resize the viewer above as they change. */}
         <div className="mb-2 flex items-center gap-3">
-          <span>{title}</span>
-          <FieldDescription className="flex-1 font-numeric">
+          <span className="min-w-0 truncate">{title}</span>
+          <FieldDescription className="min-w-0 flex-1 truncate font-numeric">
             {stepText(step, (point) => ` · Probe point ${point}`)}
           </FieldDescription>
           {actions}
