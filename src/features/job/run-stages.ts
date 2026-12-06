@@ -65,6 +65,17 @@ function operationStage(
   }
 }
 
+/** An operation Run leaves out: it has no lines in the program and does not run. */
+export const skippedStage = (operation: Operation): OperationStage => ({
+  operation,
+  span: null,
+  status: "skipped",
+  surface: null,
+  grid: null,
+  contacts: null,
+  tools: [],
+})
+
 /** The operation whose lines hold `line`, or hold the next one (a player reports the line before a pause). */
 function operationAt(stages: readonly OperationStage[], line: number): number {
   const holds = (at: number) =>

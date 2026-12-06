@@ -128,6 +128,7 @@ See [Always-on host](docs/always-on-host.md) and [Two cameras and job timelapses
 - Playback of the program as the firmware runs it, timed as the Z1's planner would move it by the machine's own limits, with how long it takes and the depth and width of cut
 - The G-code exactly as the machine receives it, and a glossary of the Z1's codes (**Help › G-code Glossary**)
 - A run checklist, upload read-back and large programs sent in parts
+- Running only some of a plate's operations, such as **Run only this** or **Run from here**, without changing the plate
 - Guided probing, inspection reports with JSON/CSV export, repeatability measurements, reviewed measurement-to-setup proposals and bounded physical probe positioning/calibration
 - Guided stock/workholding/origin/tool setup, editable facing with a feeds and speeds assistant, reusable local processes and sampled stock-removal playback
 - The job followed live in the 3D view, with the moves ahead, where the probe touches next and the time left

@@ -8,6 +8,8 @@ import {
   operationSubject,
 } from "@/domain/diagnostics"
 import type { Diagnostic, QuickFix, Severity } from "@/domain/diagnostics"
+import type { Operation } from "@/domain/operations/operation"
+import { operationPhase } from "@/domain/operations/kinds"
 import type { Plate } from "@/domain/plate/plate"
 import { PLATE_CHAIN } from "@/domain/plate/run-rules"
 import { plural } from "@/domain/primitives"
@@ -30,6 +32,12 @@ export type RunFix =
   | { readonly kind: "read-anchors"; readonly label: string }
   /** Opens the height map the machine applies, with its work Z. */
   | { readonly kind: "height-map"; readonly label: string }
+  /** Includes every operation of the plate that is not suppressed in Run again. */
+  | {
+      readonly kind: "run-all"
+      readonly label: string
+      readonly plateId: string
+    }
   /** Checks the plate's design rules in Prepare, which shows what the check finds. */
   | {
       readonly kind: "design-rules"
@@ -60,7 +68,10 @@ export type RunCheckResult = {
 
 /** Everything the checks read: the plate to run and the machine that would run it. */
 export type RunContext = {
+  /** The plate as Run machines it (`runPlate`): without what it suppresses or Run skips. */
   readonly plate: Plate | null
+  /** The operations the plate machines that Run leaves out, in the plate's order. */
+  readonly skipped: readonly Operation[]
   readonly compiled: CompiledPlate | null
   /** `plateDiagnostics` of the plate: everything that blocks or qualifies Run. */
   readonly diagnostics: readonly Diagnostic[]
@@ -205,6 +216,39 @@ export const plateCompiles: RunCheckRow = {
   },
 }
 
+const names = (operations: readonly Operation[]) =>
+  operations.map(({ name }) => name).join(", ")
+
+/**
+ * Which operations Run includes: all the plate machines, or a choice that leaves some out. A
+ * choice passes with a warning that names what it leaves out, and setup it skips, such as
+ * probing work Z or a height map: the machine keeps what earlier probing left.
+ */
+export const operationsChosen: RunCheckRow = {
+  id: "selection",
+  label: "Operations in this Run",
+  show: ({ plate, skipped }) => {
+    if (!plate) return pending("Waits for a plate.")
+    if (!skipped.length) return pass()
+    const total = plate.operations.length + skipped.length
+    const setup = skipped.filter(
+      (operation) => operationPhase(operation) === "setup"
+    )
+    const reason = [
+      `Runs ${plate.operations.length} of ${total} operations; leaves out ${names(skipped)}.`,
+      setup.length
+        ? `Skips setup (${names(setup)}): work Z and any height map stay as the machine has them from earlier.`
+        : null,
+    ]
+      .filter((sentence) => sentence !== null)
+      .join(" ")
+    return {
+      ...pass(reason, { kind: "run-all", label: "Run all", plateId: plate.id }),
+      warning: true,
+    }
+  },
+}
+
 export const toolsAssigned: RunCheckRow = {
   id: "tools",
   label: "Tools assigned",
@@ -337,6 +381,7 @@ export const machineReady: RunCheckRow = {
 export const RUN_CHECKLIST: readonly RunCheckRow[] = [
   deviceConnected,
   plateCompiles,
+  operationsChosen,
   toolsAssigned,
   operationsCurrent,
   designRulesMet,

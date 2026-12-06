@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { limitsFor, planFor } from "@/app/job/plan-store"
+import { nextRunPlate } from "@/app/job/run-selection"
 import {
   programPositionOf,
   simulatedBedOf,
@@ -15,6 +16,7 @@ import { compilePlate } from "@/domain/compile/compile"
 import type { CompiledPlate } from "@/domain/compile/compile"
 import { kitForPlate } from "@/domain/fixtures/catalog"
 import { plateLabel } from "@/domain/plate/plate"
+import type { Operation } from "@/domain/operations/operation"
 import type { Plate } from "@/domain/plate/plate"
 import { rulesOf } from "@/domain/rules/rules"
 import { runSubjects } from "@/domain/rules/stages"
@@ -56,7 +58,9 @@ import type { ZProbeCompletion } from "./z-probe-job"
 export function useRunChecklist(
   plate: Plate | null,
   compiled: CompiledPlate | null,
-  check: ProgramCheck
+  check: ProgramCheck,
+  // The operations the plate machines that Run leaves out.
+  skipped: readonly Operation[] = []
 ): RunChecklist {
   const snapshot = useMachineSnapshot()
   const diagnostics = usePlateDiagnostics(plate)
@@ -83,6 +87,7 @@ export function useRunChecklist(
   )
   return evaluateRunChecklist({
     plate,
+    skipped,
     compiled,
     diagnostics,
     runFailures,
@@ -280,9 +285,11 @@ export function useRunJob() {
           return
         }
         const fresh = await host.snapshot()
-        const current = workspace.state.plates.find(
+        const found = workspace.state.plates.find(
           (entry) => entry.id === plate.id
         )
+        // The plate as Run machines it, which the signature is of.
+        const current = found && nextRunPlate(found)
         const t = fresh.telemetry
         if (
           !current ||
