@@ -63,6 +63,7 @@ import {
   operationKind,
   operationKindLabel,
   operationKinds,
+  operationPreset,
   operationRole,
   recommendedKinds,
   toolFields,
@@ -207,7 +208,7 @@ function effectiveValues(
   // Cutting values come from the library or an explicit edit, never example defaults.
   for (const key of toolFields(role, method)) values[key] = ""
   if (tool) {
-    const preset = tool.presets.find((item) => item.id === data.presetId)
+    const preset = operationPreset(tool, role, method, data.presetId)
     Object.assign(values, toolValues(role, method, tool, preset, data.values))
   }
   Object.assign(values, data.values)
@@ -682,7 +683,7 @@ export function OperationEditor({
   function applyTool(selected: Tool, presetId: string | null) {
     if (
       presetId !== null &&
-      !selected.presets.some((item) => item.id === presetId)
+      !operationPreset(selected, role, method, presetId)
     ) {
       setError(
         "This tool or preset has changed. Choose it again from the library."
@@ -864,6 +865,8 @@ export function OperationEditor({
           selectedToolId={tool?.id ?? ""}
           recommendedKinds={recommendedKinds(role, method)}
           stockMaterial={stock?.material}
+          role={role}
+          method={method}
           onChoose={(selected, presetId) => {
             applyTool(selected, presetId)
             setChoosingTool(false)

@@ -1,3 +1,4 @@
+import { createPreset } from "../tools/tool"
 import type { CuttingPreset, Tool } from "../tools/tool"
 import { isDrillFile, parameters } from "./manifest.mjs"
 import type { DrillMethod } from "./manifest.mjs"
@@ -91,17 +92,115 @@ export function recommendedKinds(role: Role, method: DrillMethod): string[] {
   return kind ? [...RECOMMENDED_KINDS[kind]] : []
 }
 
-/** A preset named PCB, else one for the stock material; never an arbitrary first preset. */
+const isPcbPreset = (preset: CuttingPreset) => /\bpcb\b/i.test(preset.name)
+
+/** The id of Spinnvill's own PCB preset for a cutter (`cutterPreset`), which no library preset has. */
+export const CUTTER_PRESET_ID = "spinnvill-pcb-cutter"
+
+/**
+ * Spinnvill's own values for cutting FR4 with a flat end mill, by its diameter D (mm): depth per
+ * pass 0.18 × D, from 0.1 to 0.6 mm, in steps of 0.05; feed 280 × D mm/min, from 150 to 1000, in
+ * steps of 50, and half that for a tool that is not carbide (HSS); plunge a third of the feed,
+ * from 50 to 300 mm/min. A 3.175 mm carbide O-flute takes 0.55 mm at 900 mm/min, plunging at
+ * 300. They are not a vendor's (docs/pcb.md).
+ */
+const CUTTER = {
+  depthPerDiameter: 0.18,
+  depth: [0.1, 0.6, 0.05],
+  feedPerDiameter: 280,
+  feed: [150, 1000, 50],
+  plunge: [50, 300, 10],
+} as const
+
+/** A value clamped to a range and rounded to its step. */
+function stepped(
+  value: number,
+  [min, max, step]: readonly [number, number, number]
+) {
+  const rounded = Math.round(value / step) * step
+  return Number(Math.min(max, Math.max(min, rounded)).toFixed(3))
+}
+
+/** Whether a tool's material is high-speed steel rather than carbide. */
+const highSpeedSteel = (tool: Tool) =>
+  /\bhss\b|high[\s-]*speed/i.test(tool.material ?? "")
+
+/**
+ * Spinnvill's own PCB preset for an outline or Mill drill operation's flat end mill
+ * (`CUTTER`), at the spindle speed the operation defaults to; null for another operation or a
+ * tapered tool.
+ */
+export function cutterPreset(
+  tool: Tool,
+  role: Role,
+  method: DrillMethod
+): CuttingPreset | null {
+  const kind = machining(role, method)
+  if (kind !== "outline" && kind !== "milldrilling") return null
+  const diameter = tool.diameter
+  if (tapered(tool) || diameter === null || !(diameter > 0)) return null
+  const steel = highSpeedSteel(tool) ? 0.5 : 1
+  const feed = stepped(CUTTER.feedPerDiameter * diameter * steel, CUTTER.feed)
+  const speed = parameters.find(
+    (parameter) =>
+      parameter.id === (kind === "outline" ? "cutSpeed" : "drillSpeed")
+  )
+  return {
+    ...createPreset(),
+    id: CUTTER_PRESET_ID,
+    name: "PCB (Spinnvill default)",
+    material: "FR4",
+    rpm: speed?.type === "number" ? speed.default : null,
+    feedRate: feed,
+    plungeFeed: stepped(feed / 3, CUTTER.plunge),
+    stepdown: stepped(CUTTER.depthPerDiameter * diameter, CUTTER.depth),
+    useStepdown: true,
+    description:
+      "Spinnvill's own values for FR4, from the cutter's diameter; not the tool vendor's.",
+  }
+}
+
+/**
+ * The presets an operation can apply with a tool: the tool's own, then, where it has no PCB
+ * preset, Spinnvill's for an outline or Mill drill cutter (`cutterPreset`).
+ */
+export function operationPresets(
+  tool: Tool,
+  role: Role,
+  method: DrillMethod
+): CuttingPreset[] {
+  const cutter = tool.presets.some(isPcbPreset)
+    ? null
+    : cutterPreset(tool, role, method)
+  return cutter ? [...tool.presets, cutter] : [...tool.presets]
+}
+
+/** A preset an operation can apply with a tool (`operationPresets`), by its id. */
+export const operationPreset = (
+  tool: Tool,
+  role: Role,
+  method: DrillMethod,
+  id: string
+): CuttingPreset | undefined =>
+  operationPresets(tool, role, method).find((preset) => preset.id === id)
+
+/**
+ * A preset named PCB, the tool's own before Spinnvill's (`operationPresets`), else one for the
+ * stock material; never an arbitrary first preset.
+ */
 export function preferredPreset(
   tool: Tool | undefined,
-  stockMaterial?: string | null
+  stockMaterial?: string | null,
+  role: Role = null,
+  method: DrillMethod = "drill"
 ): CuttingPreset | undefined {
   if (!tool) return undefined
-  const pcb = tool.presets.find((preset) => /\bpcb\b/i.test(preset.name))
+  const presets = operationPresets(tool, role, method)
+  const pcb = presets.find(isPcbPreset)
   if (pcb) return pcb
   const material = normalized(stockMaterial ?? "")
   if (!material) return undefined
-  return tool.presets.find(
+  return presets.find(
     (preset) =>
       normalized(preset.name) === material ||
       normalized(preset.material ?? "") === material

@@ -11,11 +11,15 @@ import {
 import { Field, FieldLabel } from "@/components/ui/field"
 import { ToolCard } from "@/components/workspace/tool-card"
 import { useWorkspaceStore } from "@/app/workspace/workspace-context"
-import type { Tool } from "@/domain/tools/tool"
+import type { CuttingPreset, Tool } from "@/domain/tools/tool"
 import { ToolLibraryDialog } from "@/features/tool-library"
 import { OptionSelect } from "@/components/option-select"
 import { useWorkspaceLibrary } from "@/features/tool-library/workspace-tool-library"
-import { preferredPreset } from "@/domain/pcb/operation-settings"
+import type { DrillMethod } from "@/domain/pcb/manifest.mjs"
+import {
+  operationPresets,
+  preferredPreset,
+} from "@/domain/pcb/operation-settings"
 
 /** No preset chosen yet; library presets always have an ID. */
 const NO_PRESET = ""
@@ -23,11 +27,14 @@ const NO_PRESET = ""
 /** After a tool, whether to apply one of its cutting presets; closing cancels the choice. */
 function PresetStep({
   tool,
+  presets,
   suggested,
   onChoose,
   onCancel,
 }: {
   tool: Tool
+  /** What the operation can apply with the tool (`operationPresets`). */
+  presets: readonly CuttingPreset[]
   suggested: string
   onChoose: (presetId: string | null) => void
   onCancel: () => void
@@ -57,7 +64,7 @@ function PresetStep({
             className="w-full"
             options={[
               { value: NO_PRESET, label: "Choose a preset…" },
-              ...tool.presets.map((preset) => ({
+              ...presets.map((preset) => ({
                 value: preset.id,
                 label: preset.name,
               })),
@@ -87,12 +94,16 @@ export function ToolChoiceDialog({
   selectedToolId,
   recommendedKinds,
   stockMaterial,
+  role,
+  method,
   onChoose,
   onCancel,
 }: {
   selectedToolId: string
   recommendedKinds: readonly string[]
   stockMaterial?: string | null
+  role: string
+  method: DrillMethod
   onChoose: (tool: Tool, presetId: string | null) => void
   onCancel: () => void
 }) {
@@ -104,7 +115,10 @@ export function ToolChoiceDialog({
     return (
       <PresetStep
         tool={tool}
-        suggested={preferredPreset(tool, stockMaterial)?.id ?? NO_PRESET}
+        presets={operationPresets(tool, role, method)}
+        suggested={
+          preferredPreset(tool, stockMaterial, role, method)?.id ?? NO_PRESET
+        }
         onChoose={(presetId) => onChoose(tool, presetId)}
         onCancel={onCancel}
       />
@@ -125,7 +139,7 @@ export function ToolChoiceDialog({
           (item) => item.id === picked.current
         )
         if (!chosen) onCancel()
-        else if (chosen.presets.length) setTool(chosen)
+        else if (operationPresets(chosen, role, method).length) setTool(chosen)
         else onChoose(chosen, null)
       }}
     />
