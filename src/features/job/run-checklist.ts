@@ -124,6 +124,8 @@ export function fixFor(diagnostic: Diagnostic): RunFix {
       return { kind: "read-anchors", label }
     case "show-height-map":
       return { kind: "height-map", label }
+    case "fit-grid":
+    case "center-touch-off":
     case "resolve-rule":
       return {
         kind: "prepare",
@@ -135,6 +137,8 @@ export function fixFor(diagnostic: Diagnostic): RunFix {
 
 const OPERATION_FIXES: ReadonlySet<QuickFix["kind"]> = new Set([
   "edit-operation",
+  "fit-grid",
+  "center-touch-off",
 ])
 
 const isToolDiagnostic = (diagnostic: Diagnostic) =>

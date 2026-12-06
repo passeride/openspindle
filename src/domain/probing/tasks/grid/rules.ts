@@ -11,7 +11,7 @@ import { checkGridParams, gridStart } from "./plan"
 import type { GridParams } from "./params"
 import { placementContext } from "../../placement"
 import type { PlacementContext, ProbeStart } from "../../placement"
-import { editOperation } from "../../../rules/diagnostics"
+import { editOperation, fitGrid } from "../../../rules/diagnostics"
 import { methodSpecs } from "../../strategies"
 
 /** The plate a grid operation belongs to. `Plate` satisfies it. */
@@ -164,7 +164,7 @@ const gridExceedsStock: StageRule<"operation"> = {
       ...gridPlaces(fit?.grid),
     }
   },
-  fixes: editOperation,
+  fixes: fitGrid,
 }
 
 const gridOutsideStock: StageRule<"operation"> = {
@@ -192,7 +192,7 @@ const gridOutsideStock: StageRule<"operation"> = {
     about: operationSubject(first.operation.id),
     ...gridPlaces(gridOnStock(first)?.grid),
   }),
-  fixes: editOperation,
+  fixes: fitGrid,
 }
 
 /** The advice for a grid operation: its anchors, and its grid against the stock. */

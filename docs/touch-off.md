@@ -155,6 +155,8 @@ Errors block Run; warnings inform. What stops the NC from being generated is the
 | An anchored touch point, placed on the bed as the 3D view shows it, is off the stock | `touch-off/outside-stock`     | warning  |
 | A later probe grid may start elsewhere (see above)                                   | `touch-off/before-grid`       | warning  |
 
+`touch-off/outside-stock` offers **Center**, which moves the touch point to the middle of the work area as the button does. A touch point on the stock moves with it when the stock is moved ([placement](probing.md#placement)).
+
 Before Run, an anchored touch point needs anchors read from the connected machine, exactly like an anchored height map (`probing/anchors-…`).
 
 ## Firmware background
