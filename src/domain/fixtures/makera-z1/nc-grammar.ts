@@ -57,9 +57,17 @@ const PARK = 28
 
 const FIELDS = "Probe blocks need explicit, unique supported fields."
 
-/** The probe an operation's probing runs with: the 3D probe finds origins, T0 does the rest. */
-const probeFor = ({ probing }: NcPolicy) =>
-  probing === "origin" ? PROBE_3D_TOOL : PROBE_TOOL
+/**
+ * The probes an operation's probing runs with: the 3D probe finds origins; the rest takes a Z
+ * touch probe in T0 or the 3D probe in T9999, either of which the firmware's Z probe and
+ * auto-leveling run with since 1.1.4 (ATCHandler, 2026-10-08), on the same probe input.
+ */
+const probesFor = ({ probing }: NcPolicy): readonly number[] =>
+  probing === "origin" ? [PROBE_3D_TOOL] : Z_PROBES
+const Z_PROBES: readonly number[] = [PROBE_TOOL, PROBE_3D_TOOL]
+/** Whether a tool number is a probe that touches along Z: T0 or T9999. */
+const probesZ = (tool: number | null) =>
+  tool !== null && Z_PROBES.includes(tool)
 
 /**
  * The 3D probing routines' subcodes as numbers: M480.1 to M480.9, and M480.10, which reads as
@@ -102,7 +110,9 @@ export function readZ1Block(
   if (gCodes.some((word) => Math.trunc(word.value) === 38))
     return touchProbe(words, gCodes, state)
   if (gCodes.some((word) => word.value === 10))
-    return workZ(words, gCodes, state)
+    return words.some((word) => word.letter === "A")
+      ? rotaryZero(words, gCodes, state)
+      : workZ(words, gCodes, state)
   if (mCodes.some((word) => word.value === FIRMWARE_ROUTINE))
     return firmwareProbe(words, gCodes, mCodes, state)
   if (mCodes.some((word) => Math.trunc(word.value) === ORIGIN_ROUTINE))
@@ -176,13 +186,13 @@ function probeGrid(
 ): Reading {
   if (
     policy.probing !== "grid" ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     spindleRunning ||
     !metric ||
     !absolute
   )
     return fail(
-      "Rectangular probing requires a height-map operation, active T0, a stopped spindle and G21 G90."
+      "Rectangular probing requires a height-map operation, active T0 or T9999, a stopped spindle and G21 G90."
     )
   if (gCodes.length !== 1 || grids >= 1)
     return fail(
@@ -243,13 +253,13 @@ function touchProbe(
 ): Reading {
   if (
     policy.probing !== "touch-off" ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     spindleRunning ||
     !metric ||
     absolute
   )
     return fail(
-      "Touch probing requires a touch-off operation, active T0, a stopped spindle and G21 G91."
+      "Touch probing requires a touch-off operation, active T0 or T9999, a stopped spindle and G21 G91."
     )
   const values = probeFields(words, ["N", "G", "Z", "F"])
   if (!values) return fail(FIELDS)
@@ -273,8 +283,9 @@ function touchProbe(
 
 /**
  * The firmware's own probing (ATCHandler M495): the rectangular grid with X Y A B I J H, or the
- * Z probe with X Y O F, which sets work Z at the contact and leaves G91. Without F its Z probe is
- * the fourth-axis one and without H it does not level, so neither is accepted.
+ * Z probe with X Y O F, which sets work Z at the contact and leaves G91, or without F the 4th
+ * axis's, which touches the chuck and sets work Z on its rotation axis. Without H the grid does not
+ * level, so it is not accepted.
  */
 function firmwareProbe(
   words: readonly NcWord[],
@@ -285,7 +296,7 @@ function firmwareProbe(
   const grid = policy.probing === "grid"
   if (
     (!grid && policy.probing !== "touch-off") ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     spindleRunning ||
     !metric ||
     !absolute ||
@@ -293,13 +304,13 @@ function firmwareProbe(
     mCodes.length !== 1
   )
     return fail(
-      "The firmware's probing (M495) requires a height-map or touch-off operation, active T0, a stopped spindle and G21 G90."
+      "The firmware's probing (M495) requires a height-map or touch-off operation, active T0 or T9999, a stopped spindle and G21 G90."
     )
   const values = probeFields(
     words,
     grid
       ? ["N", "M", "X", "Y", "A", "B", "I", "J", "H"]
-      : ["N", "M", "X", "Y", "O", "F"]
+      : ["N", "M", "X", "Y", "O", "F", "P"]
   )
   if (!values) return fail(FIELDS)
   const x = values.get("X")
@@ -310,8 +321,14 @@ function firmwareProbe(
     )
   // Later coordinates must select their motion again rather than continue the firmware's.
   if (!grid) {
-    if (!bounded(x, y, values.get("O"), values.get("F")))
-      return fail("M495 probes Z at bounded X Y with its O and F offsets.")
+    const rotary = !values.has("F")
+    // P (over X and Y afterwards) only where the 4th axis's probe goes to the clearance instead.
+    if (values.has("P") && !rotary)
+      return fail("M495 goes over X Y afterwards (P) only on the 4th axis.")
+    if (!bounded(x, y, values.get("O"), rotary ? 0 : values.get("F")))
+      return fail(
+        "M495 probes Z at bounded X Y with its O and F offsets, or on the 4th axis with O alone."
+      )
     return ok({ touch: true, absolute: false, motion: null })
   }
   const width = values.get("A")
@@ -383,13 +400,13 @@ function workZ(
 ): Reading {
   if (
     policy.probing !== "touch-off" ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     !touches ||
     !metric ||
     !absolute
   )
     return fail(
-      "Setting work Z requires a touch-off operation that has touched the surface with active T0, and G21 G90."
+      "Setting work Z requires a touch-off operation that has touched the surface with active T0 or T9999, and G21 G90."
     )
   const values = probeFields(words, ["N", "G", "L", "P", "Z"])
   if (!values) return fail(FIELDS)
@@ -405,6 +422,31 @@ function workZ(
   return ok({})
 }
 
+/**
+ * The rotary axis's zero in the work coordinates (G10 L2 P0 A0): where homing put it, after the
+ * 4th axis's Z probe in a touch-off operation.
+ */
+function rotaryZero(
+  words: readonly NcWord[],
+  gCodes: readonly NcWord[],
+  { policy, touches }: NcUnitState
+): Reading {
+  const values = probeFields(words, ["N", "G", "L", "P", "A"])
+  if (
+    policy.probing !== "touch-off" ||
+    !touches ||
+    !values ||
+    gCodes.length !== 1 ||
+    values.get("L") !== 2 ||
+    values.get("P") !== 0 ||
+    values.get("A") !== 0
+  )
+    return fail(
+      "The rotary axis's zero is set only as G10 L2 P0 A0, after the 4th axis's Z probe in a touch-off operation."
+    )
+  return ok({})
+}
+
 /** The probe's indicator (M494), and clearing height compensation (M370) before anchored travel. */
 function probeSetup(
   words: readonly NcWord[],
@@ -413,7 +455,7 @@ function probeSetup(
 ): Reading {
   if (
     policy.probing === "none" ||
-    activeTool !== probeFor(policy) ||
+    !probesFor(policy).includes(activeTool ?? NaN) ||
     mCodes.length !== 1
   )
     return fail(
@@ -481,7 +523,7 @@ function probeTravel(
   const traced = policy.probing === "outline" && gCodes[1]?.value === 1
   if (
     policy.probing === "none" ||
-    activeTool !== probeFor(policy) ||
+    !probesFor(policy).includes(activeTool ?? NaN) ||
     !metric ||
     !absolute ||
     gCodes.length !== 2 ||

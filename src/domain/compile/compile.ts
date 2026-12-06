@@ -1,4 +1,5 @@
 import { NC_BLOCK_PROBLEMS, utf8ByteLength } from "@/machine/contract"
+import type { NcWord } from "@/machine/contract"
 import { MAX_PROGRAM_LINES, parseGCode } from "@/domain/nc/gcode"
 import type { GCodeProgram } from "@/domain/nc/gcode"
 import { PLATE_SUBJECT, error, operationSubject } from "../diagnostics"
@@ -12,6 +13,7 @@ import type { Operation } from "../operations/operation"
 import { activePlate } from "../plate/active"
 import type { Plate } from "../plate/plate"
 import { workOriginNc } from "../plate/work-origin"
+import type { ProbingNc, ToolChange } from "../probing/strategy"
 import { plural } from "../primitives"
 import type { Tool } from "../tools/tool"
 import { isEndWord, readNcUnit } from "./nc-unit"
@@ -115,17 +117,70 @@ const boundary = (kit: FixtureKit) => [
   "M5 M9",
 ]
 
+const hasCode = (words: readonly NcWord[], letter: string, code: number) =>
+  words.some((word) => word.letter === letter && word.value === code)
+
+/**
+ * The tool changes of a program as combining writes it, its T numbers those of the plate's
+ * table, so that a block the machine's probing NC writes after a change is left out where the
+ * change does what it does (`ProbingNc.measuredByChange`).
+ */
+class ToolChanges {
+  private selected: number | null = null
+  private previous: number | null = null
+  private spindleStarted = false
+  /** The change the block just written made; null after any other block. */
+  private change: ToolChange | null = null
+
+  constructor(
+    private readonly measured: ProbingNc["measuredByChange"],
+    private readonly job: boolean
+  ) {}
+
+  /** An operation starts after the blocks combining puts before it. */
+  startOperation() {
+    this.change = null
+  }
+
+  /** Whether an operation's block is left out; otherwise what it changes is read. */
+  leavesOut(
+    words: readonly NcWord[],
+    toolMap: ReadonlyMap<number, number>
+  ): boolean {
+    // A comment or blank line is not a block: the change stays the one just made.
+    if (!words.length) return false
+    if (this.change && this.measured?.(words, this.change)) return true
+    this.change = null
+    // As the firmware reads a block: the spindle starts before a change in it.
+    if (hasCode(words, "M", 3) || hasCode(words, "M", 4))
+      this.spindleStarted = true
+    const tool = words.find((word) => word.letter === "T")
+    if (tool) this.selected = toolMap.get(tool.value) ?? tool.value
+    if (!hasCode(words, "M", 6) || this.selected === null) return false
+    this.change = {
+      tool: this.selected,
+      previous: this.previous,
+      spindleStarted: this.spindleStarted,
+      job: this.job,
+    }
+    this.previous = this.selected
+    return false
+  }
+}
+
 function compose(
   resolved: readonly Resolved[],
   diagnostics: Diagnostic[],
   preamble: readonly string[],
-  kit: FixtureKit
+  kit: FixtureKit,
+  job: boolean
 ) {
   const output: string[] = [...preamble]
   const spans: OperationSpan[] = []
   const stopLines = new Map<number, string>()
   const reviewLines = new Map<number, string>()
   const combined = resolved.length > 1
+  const changes = new ToolChanges(kit.probing?.nc.measuredByChange, job)
   for (const { operation, nc } of resolved) {
     const startLine = output.length + 1
     output.push(`; Operation: ${operation.name}`)
@@ -159,9 +214,16 @@ function compose(
     }
     const bodyStartLine = output.length + 1
     const toolMap = new Map(numberedBindings(operation))
-    for (const line of unit.value.lines) output.push(rewrite(line, toolMap))
+    changes.startOperation()
+    // Where each of the operation's lines is in the program; one left out, the line after it.
+    const programLines = unit.value.lines.map((line) => {
+      const at = output.length + 1
+      if (!changes.leavesOut(line.words, toolMap))
+        output.push(rewrite(line, toolMap))
+      return at
+    })
     for (const review of nc.reviewLines)
-      reviewLines.set(bodyStartLine + review - 1, operation.id)
+      reviewLines.set(programLines[review - 1] ?? output.length, operation.id)
     spans.push({
       operationId: operation.id,
       startLine,
@@ -276,7 +338,11 @@ function unreadableLines(
   )
 }
 
-function compileUncached(plate: Plate, tools: readonly Tool[]): CompiledPlate {
+function compileUncached(
+  plate: Plate,
+  tools: readonly Tool[],
+  job: boolean
+): CompiledPlate {
   const kit = kitForPlate(plate)
   const context: ResolveContext = { kit, tools }
   const diagnostics: Diagnostic[] = []
@@ -322,7 +388,7 @@ function compileUncached(plate: Plate, tools: readonly Tool[]): CompiledPlate {
       lone.nc.reviewLines.map((line) => [line, lone.operation.id])
     )
   } else {
-    const composed = compose(resolved, diagnostics, preamble, kit)
+    const composed = compose(resolved, diagnostics, preamble, kit, job)
     text = composed.text
     spans = composed.spans
     stopLines = composed.stopLines
@@ -370,6 +436,16 @@ const heldTools = (plate: Plate, tools: readonly Tool[]): HeldTools =>
 const sameTools = (a: HeldTools, b: HeldTools) =>
   a.length === b.length && a.every((tool, index) => tool === b[index])
 
+/** How a plate's program is to be run. */
+export type CompileOptions = {
+  /**
+   * The program is exported, to run outside Spinnvill's job engine: without its tool reset, so
+   * nothing is left out that only the reset makes redundant (`ToolChange.job`). Otherwise it is
+   * the program Run sends and the Job tab follows.
+   */
+  readonly exported?: boolean
+}
+
 /** Each plate's compiled program, with the library tools its table held when it compiled. */
 const cache = new WeakMap<
   Plate,
@@ -392,15 +468,18 @@ const cache = new WeakMap<
  */
 export function compilePlate(
   plate: Plate,
-  tools: readonly Tool[]
+  tools: readonly Tool[],
+  { exported = false }: CompileOptions = {}
 ): CompiledPlate {
   // The plate and its projection share one result, kept for the projection.
   const machined = activePlate(plate)
+  // Exporting is rare: its program is compiled each time, and the cache keeps Run's.
+  if (exported) return compileUncached(machined, tools, false)
   if (machined !== plate) return compilePlate(machined, tools)
   const held = heldTools(plate, tools)
   const cached = cache.get(plate)
   if (cached && sameTools(cached.held, held)) return cached.compiled
-  const compiled = compileUncached(plate, tools)
+  const compiled = compileUncached(plate, tools, true)
   cache.set(plate, { held, compiled })
   return compiled
 }

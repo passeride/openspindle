@@ -54,7 +54,7 @@ function textExecutionIssue(
         family === 480 ? Number(/\.(\d+)$/.exec(word[0])?.[1]) : 0
       const nativeCycle =
         allowNativeCycles &&
-        ((letter === "M" && number === 495) ||
+        ((letter === "M" && (number === 495 || number === 491)) ||
           (letter === "M" &&
             number > 480 &&
             family === 480 &&

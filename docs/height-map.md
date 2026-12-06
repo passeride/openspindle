@@ -1,10 +1,10 @@
 # Height map
 
-**Height map** is the probing strategy for a height grid: on the Makera Z1 the firmware's `G32` probes a rectangular grid and enables its height compensation, so the operations after it follow the measured surface. **Probing** on the Prepare toolbar, or **Probing** in **Add operation**, adds one to the selected plate: choose **Height map**, and the operation takes a library probe that touches along Z only, such as the Makera Wired Probe 2.0 ([probing](probing.md#adding-a-probing-operation)). Its NC is generated from its settings whenever the plate is compiled, so it can never go stale. A height map sets no work Z; a [Z surface](touch-off.md) does, exactly when it runs after the grid.
+**Height map** is the probing strategy for a height grid: on the Makera Z1 the firmware's `G32` probes a rectangular grid and enables its height compensation, so the operations after it follow the measured surface. **Probing** on the Prepare toolbar, or **Probing** in **Add operation**, adds one to the selected plate: choose **Height map**, and the operation takes a library probe: the Makera Wired Probe 2.0, in T0, or the Makera 3D Probe, in T9999 ([probing](probing.md#adding-a-probing-operation)). Its NC is generated from its settings whenever the plate is compiled, so it can never go stale. A height map sets no work Z; a [Z surface](touch-off.md) does, exactly when it runs after the grid.
 
 The program follows the firmware's own auto-level and has been checked against its source; the [firmware background](#firmware-background) explains it.
 
-The grid's placement, its anchors, its stock checks and **Fit grid** belong to the height-grid task; the NC, the default settings and their ranges are those of the machine's cycle that performs the strategy, on the Z1 its auto-leveling. It probes with the probe in T0, the slot the Z1's firmware keeps for a probe that touches along Z ([probing](probing.md#the-probes-slot)).
+The grid's placement, its anchors, its stock checks and **Fit grid** belong to the height-grid task; the NC, the default settings and their ranges are those of the machine's cycle that performs the strategy, on the Z1 its auto-leveling. It probes with the probe in T0, the slot the Z1's firmware keeps for a probe that touches along Z, or with the 3D probe in T9999 ([probing](probing.md#the-probes-slot)). Since firmware 1.1.4 (`ATCHandler`, 2026-10-08) the Z probe and auto-leveling also run with the 3D probe in T9999 held, on the same probe input, so either probe does.
 
 ## Settings
 
@@ -79,7 +79,7 @@ M495 X0 Y0 A80 B60 I6 J4 H2
 
 The firmware's routines reply to every connection, even from a played file, while the lines a file plays reply to a null stream: a `G32` in the program reports nothing, the one `M495` runs reports each point it probes (`DEBUG: X… Y… Z…`), then the height map and its spread. The Job tab's console shows those lines, and the operation's card fills in its grid from them ([device-jobs.md](device-jobs.md#the-job-tab)).
 
-The `G32` or `M495` block forms one **Height map probing** section in the Plates list, the G-code list and the Job timeline. When a plate combines operations, only a height-grid operation may probe a grid, with T0 active, a stopped spindle and `G21 G90`; a plain NC file with a grid is refused.
+The `G32` or `M495` block forms one **Height map probing** section in the Plates list, the G-code list and the Job timeline. When a plate combines operations, only a height-grid operation may probe a grid, with T0 or T9999 active, a stopped spindle and `G21 G90`; a plain NC file with a grid is refused.
 
 ## Reviewing the height map
 

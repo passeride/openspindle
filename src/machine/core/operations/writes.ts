@@ -12,6 +12,8 @@ import {
   drainAnchorReplies,
   readAddedSlots,
   readAnchorValues,
+  readRotary,
+  withRotary,
   replyText,
   withAdded,
 } from "./reads.ts"
@@ -145,6 +147,7 @@ export async function writeAnchorConfiguration(
     drainAnchorReplies(session, anchors)
   }
   const stored = await readAnchorValues(context, anchors)
+  const rotary = await readRotary(context, anchors)
   if (values?.some((value, index) => stored[index] !== value))
     throw new MachineError(
       "unverified",
@@ -157,7 +160,10 @@ export async function writeAnchorConfiguration(
       "The device reads back other added anchors than those written."
     )
   try {
-    return withAdded(anchors.build(stored, clock.now()), slots)
+    return withRotary(
+      withAdded(anchors.build(stored, clock.now()), slots),
+      rotary
+    )
   } catch {
     throw new MachineError(
       "rejected",

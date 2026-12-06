@@ -189,6 +189,28 @@ function designMountPoints(
   ]
 }
 
+/** The middles of a box's top edges, where a top clamp's step goes on stock. */
+function topEdgeMiddles({
+  min,
+  max,
+}: {
+  min: Point3
+  max: Point3
+}): MountPoint[] {
+  const middle: Point3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]]
+  const at = (axis: 0 | 1, value: number): Point3 => {
+    const point: Point3 = [...middle]
+    point[axis] = value
+    return point
+  }
+  return [
+    { id: "front-edge", name: "Front edge", position: at(1, min[1]) },
+    { id: "back-edge", name: "Back edge", position: at(1, max[1]) },
+    { id: "left-edge", name: "Left edge", position: at(0, min[0]) },
+    { id: "right-edge", name: "Right edge", position: at(0, max[0]) },
+  ]
+}
+
 /**
  * A drawn item's own mount points on the bed: the machine bed's holes and corners where no bed
  * fixture covers it, a fixture's where it stands, the stock's box, the design's work origin and
@@ -219,14 +241,15 @@ export function ownMountPoints(
     case "stock": {
       const { stock, stockAnchor } = subject
       if (!stock) return []
-      return boxMountPoints({
+      const box = {
         min: stockAnchor,
         max: [
           stockAnchor[0] + stock.width,
           stockAnchor[1] + stock.depth,
           stockAnchor[2] + stock.height,
-        ],
-      })
+        ] as Point3,
+      }
+      return [...boxMountPoints(box), ...topEdgeMiddles(box)]
     }
     case "design":
       return designMountPoints(subject.workOrigin, design)

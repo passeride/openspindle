@@ -59,6 +59,23 @@ const M5_HOLES: readonly HoleXY[] = [
   [95.5, -18],
 ]
 
+/**
+ * What goes through the bed's holes and the holes of the fixtures on it: M5 screws, and the 4 mm
+ * dowel pins (`MountPoint.fastener`).
+ */
+export const Z1_FASTENERS = { screw: "m5", dowel: "dowel-4" } as const
+
+/**
+ * The head of Makera's stainless steel low profile hex screw, M5 × 20, 30 or 40 mm, which the top
+ * clamps and L-brackets are screwed down with (the vacuum table, vise and 4th axis take the same
+ * screw): measured from Makera's photo of the three lengths, about 9.4 mm across and 1.7 to 2.3 mm
+ * tall, so 10 mm across, which the thin L-bracket's 11 mm notches take, and 2 mm tall. It stands
+ * on a top clamp, flush in an L-bracket's countersinks.
+ */
+export const Z1_SCREW_HEADS = {
+  [Z1_FASTENERS.screw]: { diameter: 10, height: 2 },
+} as const
+
 /** 4 mm dowel pin holes; the MDF bed has 5 mm holes over the same pins. */
 export const Z1_DOWEL_HOLES: readonly HoleXY[] = [
   [-95.5, -7],
@@ -100,14 +117,18 @@ export class Z1Bed extends MachineBed {
       "M5 hole",
       M5_HOLES,
       this.bounds.max[2],
-      this.stepOnBed()
+      this.stepOnBed(),
+      "hole",
+      Z1_FASTENERS.screw
     ),
     ...holePoints(
       "dowel",
       "Dowel hole",
       Z1_DOWEL_HOLES,
       this.bounds.max[2],
-      this.stepOnBed()
+      this.stepOnBed(),
+      "hole",
+      Z1_FASTENERS.dowel
     ),
   ]
 
