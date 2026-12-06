@@ -46,6 +46,17 @@ Program rules find what the plate's machine would not run as written in each ope
 
 Hovering a rule's name in the settings says why.
 
+## PCB checks
+
+PCB operations ([PCB](pcb.md)) are also checked outside the project's rules, as diagnostics in the operation inspector and the Run checklist, each a warning with a quick fix:
+
+| Check                                                                                                                          | Id                  | Where                      | Quick fix                                                                         |
+| ------------------------------------------------------------------------------------------------------------------------------ | ------------------- | -------------------------- | --------------------------------------------------------------------------------- |
+| A file's coordinates show it was not plotted from the board's bottom-left corner, or not from the same origin as the outline   | `pcb/plot-origin`   | Prepare, Run checklist     | Edit                                                                              |
+| The board's cuts reach beyond the stock                                                                                        | `pcb/outside-stock` | Prepare, Run checklist     | Edit                                                                              |
+| An operation machines from another side, or mirrors about another X, than the plate's copper                                   | `pcb/same-side`     | Prepare, Run checklist     | Align (a drill or outline, or the flip axis on the same side); otherwise Edit     |
+| Copper isolation without a height map: the plate probes none and the connected machine applies none                            | `pcb/height-map`    | Run checklist (connected)  | Add height map                                                                    |
+
 ## What is measured
 
 The move rules are checked on the plate's program as it runs: every operation combined, in order, with the plate's tool numbers.

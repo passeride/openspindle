@@ -94,7 +94,7 @@ function strategyOffer(
  * A new probing operation for the plate it goes to. Where the plate's table holds another tool in
  * the number the machine needs the probe in, adding puts the probe there instead.
  */
-function probingOperation(
+export function probingOperation(
   plate: Plate,
   tool: Tool,
   strategy: ProbingStrategy,

@@ -204,7 +204,7 @@ export const GRID_RULES: readonly StageRule<"operation">[] = [
 ]
 
 /** Whether a plate probes a grid of its own, which clears the machine's earlier one first. */
-const probesGrid = (plate: Plate) =>
+export const probesGrid = (plate: Plate) =>
   plate.operations.some(
     ({ source }) => source.kind === "probing" && source.task === "grid"
   )
