@@ -19,6 +19,7 @@ import {
 import type { FixtureKit } from "@/domain/fixtures/fixture-kit"
 import { EntityIdSchema, Point3Schema, TextSchema } from "@/domain/primitives"
 import { FIXTURE_LIMIT } from "./definitions"
+import { DowelPositionsSchema } from "./dowel-positions"
 import type { FixtureDefinition } from "./definitions"
 import {
   defaultFixtureCompatibility,
@@ -108,6 +109,8 @@ export const FixtureProfileSchema = z
           .max(BED_SETUP_LIMIT * BED_SETUP_ANCHOR_LIMIT),
       })
       .optional(),
+    /** Where the user keeps locating dowel pins on its bed, which Dowel holes offer; absent for none. */
+    dowelPositions: DowelPositionsSchema.optional(),
     /** The version of the kit its fixtures come from (`FixtureKit`); absent before version 2. */
     bundle: z.int().min(1).optional(),
   })

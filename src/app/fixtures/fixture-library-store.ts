@@ -26,6 +26,8 @@ import {
   withDefinitionOrigin,
 } from "@/domain/fixtures/definitions"
 import type { FixtureDefinition } from "@/domain/fixtures/definitions"
+import { DowelPositionsSchema } from "@/domain/fixtures/dowel-positions"
+import type { DowelPosition } from "@/domain/fixtures/dowel-positions"
 import type { Point3 } from "@/domain/primitives"
 import { FIXTURE_KITS } from "@/domain/fixtures/catalog"
 import {
@@ -322,6 +324,23 @@ export class FixtureLibraryStore implements DocumentTarget<FixtureLibrary> {
         { storeAnchors }
       )
     }, null)
+  }
+
+  /**
+   * Replaces where a profile's device keeps locating dowel pins; edits of one position in quick
+   * succession are one step.
+   */
+  setDowelPositions(profileId: string, positions: readonly DowelPosition[]) {
+    this.edit((library) => {
+      if (
+        !Object.hasOwn(library.profiles, profileId) ||
+        !DowelPositionsSchema.safeParse(positions).success
+      )
+        return library
+      return this.withProfile(library, profileId, {
+        dowelPositions: [...positions],
+      })
+    }, `dowel-positions:${profileId}`)
   }
 
   /** Adds one global fixture. Larger migrated catalogs keep their entries but cannot grow. */

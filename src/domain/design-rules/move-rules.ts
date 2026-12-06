@@ -58,7 +58,11 @@ const maxCutDepth: StageRule<"move"> = {
   severity: "warning",
   configurable: true,
   limit: { unit: "mm", min: 0, max: 1_000, default: 3 },
-  test: ({ cutting, depth }, limit) => !cutting || depth <= limit + EPSILON,
+  // A cut meant to go through the stock into the spoilboard may reach as deep as it means to.
+  test: ({ cutting, depth, under, allowance }, limit) =>
+    !cutting ||
+    depth <= limit + EPSILON ||
+    (allowance > 0 && under !== null && under <= allowance + EPSILON),
   locate: ({ segment }) => [segment.line],
   measure: ({ depth }) => depth,
   explain: ({ worst, limit }) => ({
@@ -78,8 +82,8 @@ export const maxDepthUnderStock: StageRule<"move"> = {
   severity: "warning",
   configurable: true,
   limit: { unit: "mm", min: 0, max: 1_000, default: 0.3 },
-  test: ({ cutting, under }, limit) =>
-    !cutting || under === null || under <= limit + EPSILON,
+  test: ({ cutting, under, allowance }, limit) =>
+    !cutting || under === null || under <= limit + allowance + EPSILON,
   locate: ({ segment }) => [segment.line],
   measure: ({ under }) => under ?? 0,
   explain: ({ worst, limit }) => ({

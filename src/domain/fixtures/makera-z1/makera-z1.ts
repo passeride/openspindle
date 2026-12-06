@@ -15,6 +15,7 @@ import type {
 } from "../fixture-kit"
 import { Z1_ALARMS } from "./alarms"
 import { Z1DowelPin } from "./dowel-pin"
+import { Z1_DOWEL_PINS } from "./dowel-holes"
 import { Z1Firmware } from "./firmware"
 import { Z1FourthAxis } from "./fourth-axis"
 import { Z1LBracketThick, Z1LBracketThin } from "./l-bracket"
@@ -99,6 +100,7 @@ export class MakeraZ1 extends FixtureKit {
     boundedNc: boundedDiameterNc,
     measurementNc: anchorMeasurementNc,
   }
+  override readonly dowelPins = Z1_DOWEL_PINS
   override readonly facingEntryPockets = Z1_MDF_ENTRY_POCKETS
   /** A conservative square around the modeled setter opening, with 2 mm minimum clearance. */
   override readonly facingKeepOuts: readonly FacingKeepOut[] = [

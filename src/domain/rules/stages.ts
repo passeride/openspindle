@@ -62,6 +62,11 @@ export type MoveSubject = {
   readonly depth: number
   /** How far below the stock bottom it reaches; null without stock. */
   readonly under: number | null
+  /**
+   * How far below the stock bottom its operation is meant to cut, into the spoilboard, mm, which
+   * the depth limits allow it beyond theirs: a dowel hole's depth there; 0 for the rest.
+   */
+  readonly allowance: number
 }
 
 /** One entry of a plate's tool table, with the library tool it names; null where the library has none. */

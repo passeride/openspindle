@@ -1,6 +1,7 @@
 import {
   ArrowDownToLine,
   Axis3d,
+  CircleDot,
   CircuitBoard,
   FileCode2,
   LandPlot,
@@ -35,6 +36,8 @@ export function operationIcon(operation: Operation): LucideIcon {
   switch (source.kind) {
     case "facing":
       return LandPlot
+    case "dowel-holes":
+      return CircleDot
     case "pattern":
       return Waves
     case "file":

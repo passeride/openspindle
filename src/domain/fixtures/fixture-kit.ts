@@ -90,7 +90,40 @@ export type FacingKeepOut = {
   readonly margin: number
 }
 
+/**
+ * The locating dowel pins a machine uses to put stock back where it was, such as a PCB after
+ * solder mask or flipped for its back: what Dowel holes operations cut for them.
+ */
+export type DowelPins = {
+  /** The pins' diameter, mm. */
+  readonly pinDiameter: number
+  /** The hole a pin slides into snugly, mm: what new Dowel holes operations cut. */
+  readonly holeDiameter: number
+  /** The narrowest cutter that cuts a hole this deep without packing chips and snapping, mm. */
+  readonly minCutterDiameter: number
+  /** How much spoilboard a hole leaves under it, mm, so the cutter never reaches what is below. */
+  readonly spoilboardFloor: number
+  /** Fixtures, by definition id, a hole may cut into besides wasteboards: an MDF bed. */
+  readonly spoilboards: readonly string[]
+  /** The cutting values new operations start with, proven on the machine. */
+  readonly cutting: {
+    /** Depth per peck of the centre plunge, mm. */
+    readonly peck: number
+    /** Depth per turn opening the hole out to its diameter, mm. */
+    readonly turnDepth: number
+    /** Plunge feed, mm/min. */
+    readonly plunge: number
+    /** Feed going round the hole, mm/min. */
+    readonly feed: number
+    readonly rpm: number
+    /** Into the spoilboard under the stock, mm. */
+    readonly spoilboardDepth: number
+  }
+}
+
 export abstract class FixtureKit {
+  /** Its locating dowel pins; null for a machine without. */
+  readonly dowelPins: DowelPins | null = null
   readonly probePositioning: {
     readonly clearance: number
     readonly boundedNc: (
