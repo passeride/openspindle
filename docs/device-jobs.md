@@ -79,11 +79,21 @@ The firmware's rounded percentage reaches 100 while the last blocks still execut
 | stopped          | Stop was requested and the machine aborted (Alarm)                                                                                                                                                                                |
 | failed           | Alarm, a halt or abort line without our Stop, machine errors during the program, or a line the player reports dropping (`push queue error at line …`), which also stops the machine, since what follows runs from the wrong place |
 | unverified       | P disappeared without the done snapshot                                                                                                                                                                                           |
-| lost             | the connection dropped; the machine may still be running                                                                                                                                                                          |
+| lost             | the connection dropped; the machine may still be running. Once connected again, the job is followed again or ends unverified ([Lost connection](#lost-connection))                                                               |
 
 Finishing (30 s) and cleaning (180 s) that take too long are marked overdue but stay tracked. Errors and alarms the machine reports during the program are recorded as job faults with their line; errors of individual played lines are not reported without `-v`. The poller runs at 4 Hz while the job starts, runs, finishes and cleans the bed, and near the end, so the one-second done snapshot is not missed and the live follow gets a report every quarter second; while the job waits (a pause, a tool change) it runs at 1 Hz.
 
 While a job streams, only light, beep, overrides, pause, resume and tool confirmation are admitted, and height-map and anchor reads are deferred until it ends. At a program pause the height map can be read (M375.1 is display-only), which is how a height map's review works.
+
+## Lost connection
+
+A connection that drops while a job's program plays leaves the job `lost`: the Z1 plays the file from its own storage, so the program may run on, and the Job tab and the title bar say **Connection lost**. The controller keeps what it followed the job with. Once a device is connected again, whether on its own after a network drop ([device-controls.md](device-controls.md#connection-lost)) or by hand, its first fresh status starts one read-only query: `progress`, which the player answers with the file it plays, paused or waiting at a tool change too (`file: /sd/gcodes/spinnvill-<id>.nc, 45 % complete, elapsed time: …`; Player.cpp `progress_command`), or `Not currently playing`. The query changes nothing on the machine. Other operations wait for its reply, for up to 5 s; Stop stays available. A machine in Alarm or Sleep is not asked: a halted controller has aborted its player and ignores console commands.
+
+- **The job's file plays.** The job is followed again from that status, as if the connection had never dropped: running, waiting at a tool change with **Confirm installed**, paused at a program pause or a hold, finishing or cleaning, with Pause, Resume and Stop, and its end judged by the evidence above. What the machine printed while disconnected (faults, measurements) was not received. A program sent in parts plays no part after the one followed again: once that part completes, the job fails, naming the parts that did not run. A job lost before the machine reported its program running is held to the same 30 s from its play.
+- **Another file, or none, or halted.** On the same device the job ends `unverified`, saying what the machine reported: another file, Alarm or Sleep, or no program, and whether the program had played its last line before the connection dropped. Its outcome is not claimed. A different device says nothing about the job, which stays lost until its own device is connected.
+- **No answer.** The job stays lost, saying so; it is looked for again on the next connection.
+
+Bounded probing runs are not followed again. Dismiss forgets a lost job. The job's record in the history goes on when the job is followed again, and records how it ended otherwise.
 
 ## Programs sent in parts
 

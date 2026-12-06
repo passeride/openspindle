@@ -247,6 +247,11 @@ export interface CompletionTracker {
   pauseRequested: () => void
   stopRequested: () => void
   disconnected: () => CompletionUpdate
+  /**
+   * After `disconnected`, the machine was found still playing the file followed: follow it
+   * again from the next status.
+   */
+  reconnected: () => void
   tick: (now: number) => CompletionUpdate
   /** A program stream exists: acknowledgements belong to played lines. */
   readonly streaming: boolean
@@ -290,6 +295,15 @@ export interface JobProtocol {
    * with; null for other text. The machine no longer runs the program sent.
    */
   droppedLine: (text: string) => number | null
+  /**
+   * A read-only query for the file the player plays, and its reply: the file's path, or null
+   * when it plays none or does not say which; null for other text. After a lost connection it
+   * tells whether the machine still plays the job's file.
+   */
+  readonly playing?: {
+    readonly query: OutboundFrame
+    readonly reply: (text: string) => { readonly path: string | null } | null
+  }
   createCompletion: (
     program: PreparedProgram,
     bedClean: boolean | null,

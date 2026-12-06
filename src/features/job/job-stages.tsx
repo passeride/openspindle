@@ -61,7 +61,7 @@ const OUTCOME_TEXT: Record<JobOutcome, { title: string; description: string }> =
     lost: {
       title: "Connection lost",
       description:
-        "The job may still be running on the machine. Check it before reconnecting.",
+        "The job may still be running on the machine. Once connected again, Spinnvill follows it again if the machine still plays its program.",
     },
   }
 

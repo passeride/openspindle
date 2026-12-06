@@ -139,9 +139,19 @@ export class MakeraCompletion implements CompletionTracker {
       this.phase = "lost"
       this.wait = null
       this.error =
-        "Connection lost. The job may still be running on the machine; check it before reconnecting."
+        "Connection lost. The job may still be running on the machine. Once connected again, Spinnvill follows it again if the machine still plays its program."
     }
     return this.update
+  }
+
+  /** The machine still plays this file: its next status says how it goes on. */
+  reconnected() {
+    if (this.phase !== "lost") return
+    this.error = null
+    this.phase = "running"
+    if (this.doneSeen) this.phase = "finishing"
+    // Lost before the program reported running: it must still do so in time.
+    if (!this.streamSeen) this.phase = "starting"
   }
 
   tick(now: number): CompletionUpdate {

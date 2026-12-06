@@ -45,6 +45,25 @@ export function parseDroppedLine(text: string): number | null {
   return match ? Number(match[1]) + 1 : null
 }
 
+/**
+ * Player.cpp progress_command, the reply to `progress`: "file: <path>, <n> % complete, elapsed
+ * time: …" while a file plays (paused or waiting at a tool change too); "Not currently playing"
+ * without one, and "File size is unknown" or "SD print is paused at …" when it does not say
+ * which.
+ */
+export function parsePlayingFile(text: string): { path: string | null } | null {
+  const trimmed = text.trim()
+  const playing = /^file: (.+), \d+ % complete\b/.exec(trimmed)
+  if (playing) return { path: playing[1] }
+  if (
+    /^(?:not currently playing|file size is unknown|sd print is paused at)\b/i.test(
+      trimmed
+    )
+  )
+    return { path: null }
+  return null
+}
+
 /** Robot's read-only M211 report; disabled, unhomed or incomplete bounds are not evidence. */
 export function parseProbeTravelBounds(
   text: string

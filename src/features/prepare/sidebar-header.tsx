@@ -28,9 +28,15 @@ import { newId } from "@/domain/primitives"
 import { openDialog } from "@/features/shell/dialogs"
 import { useMachineSnapshot } from "@/platform/machine"
 
+function disconnectedTitle(restarting: boolean, reconnecting: boolean) {
+  if (restarting) return "Restarting…"
+  if (reconnecting) return "Reconnecting…"
+  return "Connect device"
+}
+
 /** The connected machine at a glance; opens the device picker. */
 export function DeviceCard() {
-  const { device, restarting } = useMachineSnapshot().connection
+  const { device, restarting, reconnecting } = useMachineSnapshot().connection
   const imageUrl = device ? kitForDevice(device.model)?.imageUrl : undefined
   return (
     <Card className="gap-0 py-0">
@@ -49,7 +55,7 @@ export function DeviceCard() {
           </EmptyMedia>
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <CardTitle>
-              {device?.name ?? (restarting ? "Restarting…" : "Connect device")}
+              {device?.name ?? disconnectedTitle(restarting, reconnecting)}
             </CardTitle>
             {device && (
               <CardDescription>{endpointLabel(device)}</CardDescription>
