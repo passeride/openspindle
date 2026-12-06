@@ -261,6 +261,22 @@ export const ProbeProfileSchema = z.object(
 export type ProbeProfile = z.infer<typeof ProbeProfileSchema>
 
 /**
+ * What a laser module emits: its optical power and wavelength. Its spot size is the tool's
+ * diameter. How a machine takes the module (its tool number, laser mode) is the machine kit's
+ * (`MachineLaser`), never the tool's.
+ */
+export const LaserProfileSchema = z.object(
+  {
+    /** Optical output, watts. */
+    power: measure(1000),
+    /** Nanometres. */
+    wavelength: measure(20_000),
+  },
+  "must be an object or unknown."
+)
+export type LaserProfile = z.infer<typeof LaserProfileSchema>
+
+/**
  * The record a tool was imported from, kept as provenance in its original units: the app
  * reads nothing from it but the upgrade of tools stored by earlier versions. Never evaluate
  * its expressions.
@@ -295,6 +311,8 @@ export const ToolShapeSchema = z.object(
     flutes: count(100, 1),
     /** A probe's profile, which only a probe may have; null for a probe of unknown profile. */
     probe: ProbeProfileSchema.nullable(),
+    /** A laser module's profile, which only a laser may have; absent or null for any other tool. */
+    laser: LaserProfileSchema.nullable().optional(),
     vendor: OptionalText,
     productId: OptionalText,
     productLink: OptionalText,
@@ -371,18 +389,32 @@ function checkProbe(
       message: "must be unknown unless the tool is a probe.",
     })
 }
-/** The physical rules: consistent dimensions, and a probe profile only on a probe. */
+/** Only a laser has a laser profile; a laser may lack one. */
+function checkLaser(
+  tool: { kind: string; laser?: LaserProfile | null },
+  context: z.RefinementCtx
+) {
+  if (tool.laser != null && !isLaser(tool))
+    context.addIssue({
+      code: "custom",
+      path: ["laser"],
+      message: "must be unknown unless the tool is a laser.",
+    })
+}
+/** The physical rules: consistent dimensions, and a probe or laser profile only on its kind. */
 function checkPhysics(
   tool: {
     kind: string
     diameter: number | null
     geometry: ToolGeometry
     probe: ProbeProfile | null
+    laser?: LaserProfile | null
   },
   context: z.RefinementCtx
 ) {
   checkGeometry(tool, context)
   checkProbe(tool, context)
+  checkLaser(tool, context)
 }
 /** Physical rules only judge a structurally valid tool. */
 const PHYSICAL_RULES = {
@@ -465,6 +497,18 @@ export const isProbe = (tool: { readonly kind: string }) =>
   toolKindKey(tool.kind) === "probe"
 
 /**
+ * Whether a tool is a laser module, which marks or ablates with light: it never turns, cuts or
+ * plunges, and a machine takes it in its laser mode (`MachineLaser`).
+ */
+export const isLaser = (tool: { readonly kind: string }) =>
+  toolKindKey(tool.kind) === "laser"
+
+/** The profile a tool of a type starts with: a laser's power and wavelength unknown; none else. */
+export function defaultLaserProfile(kind: string): LaserProfile | null {
+  return isLaser({ kind }) ? { power: null, wavelength: null } : null
+}
+
+/**
  * The profile a tool of a type starts with: a probe touches along Z only and carries no
  * pointer, which any touch probe can do; any other tool has none.
  */
@@ -544,6 +588,7 @@ export function createTool(existing: readonly Tool[] = []): Tool {
     diameter: null,
     flutes: null,
     probe: null,
+    laser: null,
     vendor: null,
     productId: null,
     productLink: null,

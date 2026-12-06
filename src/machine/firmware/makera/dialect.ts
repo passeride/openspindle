@@ -34,11 +34,18 @@ const changesTool = (block: NcBlock) =>
 const startsSpindle = (word: NcWord) =>
   word.letter === "M" && (word.value === 3 || word.value === 4)
 
+/**
+ * M321 enters laser mode with a tool change to the laser module (`M6 T8888`, Laser.cpp), which
+ * measures it on the tool setter; M321.2 enters it without one.
+ */
+const ENTERS_LASER_MODE = 321
+
 /** Tool changes can measure length in firmware, as can an explicit M491. */
 const changesToolOrProbes = ({ letter, value }: NcWord): boolean =>
   (letter === "G" && (value === 32 || Math.trunc(value) === 38)) ||
   (letter === "M" &&
     (value === 6 ||
+      value === ENTERS_LASER_MODE ||
       value === 491 ||
       Math.trunc(value) === 495 ||
       (value > 480 && value < 481)))
@@ -336,9 +343,23 @@ export function prepareMakeraProgram(source: string): PreparedProgram {
   }
 }
 
+/** Whether a program enters laser mode (M321, a change to the laser module) before M3 or M4. */
+function entersLaserModeFirst(text: string): boolean {
+  for (const line of text.split("\n")) {
+    const { words, message } = readNcBlock(line)
+    if (message !== null) continue
+    const m = (code: number) =>
+      words.some((word) => word.letter === "M" && word.value === code)
+    if (m(3) || m(4)) return false
+    if (m(ENTERS_LASER_MODE)) return true
+  }
+  return false
+}
+
 /**
- * Whether a prepared program changes tools (M6 with a T word) before it starts the spindle
- * (M3 or M4), which the firmware refuses while no cutting tool is set.
+ * Whether a prepared program changes tools (M6 with a T word, or M321's change to the laser
+ * module) before it starts the spindle (M3 or M4), which the firmware refuses while no cutting
+ * tool is set.
  */
 export const changesToolBeforeSpindle = (text: string): boolean =>
-  firstToolChange(text) !== null
+  firstToolChange(text) !== null || entersLaserModeFirst(text)

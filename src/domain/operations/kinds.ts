@@ -18,6 +18,7 @@ import type { Tool } from "../tools/tool"
 import { fileKind, pcbKind, unsupportedKind } from "./kept-nc"
 import { facingKind } from "./facing-kind"
 import { patternKind } from "./pattern-kind"
+import { laserGridKind } from "./laser-grid-kind"
 import { anchorCalibrationIssue } from "../anchors/calibration"
 import type {
   Operation,
@@ -279,6 +280,7 @@ export const OPERATION_KINDS: {
   pcb: pcbKind,
   unsupported: unsupportedKind,
   probing: probingKind,
+  "laser-grid": laserGridKind,
 }
 
 /**

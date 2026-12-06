@@ -1,11 +1,21 @@
 import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
-import { ArrowLeft, CircuitBoard, Crosshair, Layers, Waves } from "lucide-react"
+import {
+  ArrowLeft,
+  CircuitBoard,
+  Crosshair,
+  Grid3x3,
+  Layers,
+  Waves,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldSet } from "@/components/ui/field"
 import { ImporterView } from "@/features/pcb/importer"
 import { AppDialog } from "@/features/shell/app-dialog"
 import { createOperation } from "@/domain/operations/operation"
+import { defaultLaserGrid } from "@/domain/laser/laser-grid"
+import { isLaser } from "@/domain/tools/tool"
+import { useWorkspace } from "@/app/workspace/workspace-context"
 import { defaultPattern } from "@/features/patterns/presets"
 import { useAddOperation } from "./use-add-operation"
 import {
@@ -26,6 +36,8 @@ export function AddOperationDialog({
   const navigate = useNavigate()
   const probingReason = useProbingReason()
   const addPattern = useAddOperation()
+  const addLaserGrid = useAddOperation({ stock: false })
+  const library = useWorkspace((state) => state.tools)
   const [chosen, choose] = useState<"pcb" | "probing" | null>(preset ?? null)
   if (chosen === "probing")
     return (
@@ -79,6 +91,24 @@ export function AddOperationDialog({
           onSelect={() => {
             onClose()
             void navigate({ to: "/facing" })
+          }}
+        />
+        <SourceItem
+          icon={<Grid3x3 />}
+          title="Laser test grid"
+          description="Burn squares at a range of laser powers and speeds to find what marks or clears the surface."
+          onSelect={() => {
+            const laser = library.find(isLaser)
+            if (
+              addLaserGrid({
+                operation: createOperation("Laser test grid", {
+                  kind: "laser-grid",
+                  params: defaultLaserGrid(),
+                }),
+                preferredTools: new Map(laser ? [[null, laser.id]] : []),
+              })
+            )
+              onClose()
           }}
         />
         <SourceItem

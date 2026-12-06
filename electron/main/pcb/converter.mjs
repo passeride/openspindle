@@ -17,6 +17,7 @@ import {
   LIMITS,
 } from "../../../src/domain/pcb/manifest.mjs"
 import { maskProgram } from "./mask-paths.mjs"
+import { LASER_TRACE, laserProgram } from "./laser-paths.mjs"
 import { runProcess } from "./runtime.mjs"
 
 export class InputError extends Error {}
@@ -36,6 +37,22 @@ const bytes = (text) => Buffer.byteLength(text, "utf8")
 const roles = new Set(inputs.map(({ id }) => id))
 const names = Object.fromEntries(inputs.map(({ id, label }) => [id, label]))
 const isMask = (role) => role === "front-mask" || role === "back-mask"
+/** The layers a laser burns: the mask off the pads, and the silkscreen. */
+const isLaser = (role) =>
+  role === "front-mask-laser" ||
+  role === "back-mask-laser" ||
+  role === "front-silk" ||
+  role === "back-silk"
+/** Layers pcb2gcode converts inverted, round the inside of what they draw. */
+const isInverted = (role) => isMask(role) || isLaser(role)
+/** The pcb2gcode side a layer goes in as. */
+const sideOf = (role) => {
+  if (role === "front-mask" || role === "front-mask-laser") return "front"
+  if (role === "front-silk") return "front"
+  if (role === "back-mask" || role === "back-mask-laser") return "back"
+  if (role === "back-silk") return "back"
+  return role
+}
 
 export function validateRequest(input) {
   if (
@@ -130,10 +147,12 @@ export function validateRequest(input) {
     )
   if (values.zchange < values.zsafe)
     fail("Tool change height must be at least travel clearance.")
+  if (files.some((file) => isLaser(file.role)) && files.length > 1)
+    fail("A laser layer converts on its own: send it in a request of its own.")
   if (
     values.zeroStart &&
-    files.some((file) => isMask(file.role)) &&
-    files.some((file) => !isMask(file.role))
+    files.some((file) => isInverted(file.role)) &&
+    files.some((file) => !isInverted(file.role))
   )
     fail(
       "Mask and other PCB layers convert separately. Disable Shift project to zero to preserve their shared origin."
@@ -158,7 +177,7 @@ export function buildArguments(
   request,
   {
     drillIndex = 0,
-    mask = request.files.every((file) => isMask(file.role)),
+    mask = request.files.every((file) => isInverted(file.role)),
   } = {}
 ) {
   const p = request.parameters
@@ -182,12 +201,14 @@ export function buildArguments(
   if (
     suppliedRoles.has("back") ||
     suppliedRoles.has("back-mask") ||
+    suppliedRoles.has("back-mask-laser") ||
+    suppliedRoles.has("back-silk") ||
     (suppliedRoles.has("drill") && p.drillSide === "back") ||
     (suppliedRoles.has("outline") && p.cutSide === "back")
   )
     args.push(`--mirror-axis=${p.mirrorAxis}`)
   for (const file of files) {
-    const inputRole = isMask(file.role) ? file.role.slice(0, -5) : file.role
+    const inputRole = sideOf(file.role)
     args.push(
       `--${inputRole}=${inputFilename(file.role, drills.length, drillIndex)}`,
       `--${inputRole}-output=${file.role}.nc`
@@ -205,7 +226,19 @@ export function buildArguments(
       millSpeed: "mill-speed",
     })
   // One pass round each opening: `maskProgram` lays out the passes inside it.
-  if (mask) {
+  // A laser's layer: one hairline pass round the inside of each shape, which `laserProgram`
+  // reads back. Its depth, feeds and speed are placeholders: the laser's program replaces them.
+  if (mask && files.some((file) => isLaser(file.role)))
+    args.push(
+      "--invert-gerbers",
+      "--isolation-width=0",
+      "--zwork=-0.01",
+      `--mill-diameters=${LASER_TRACE}`,
+      "--mill-feed=100",
+      "--mill-vertfeed=100",
+      "--mill-speed=1000"
+    )
+  else if (mask) {
     args.push("--invert-gerbers", "--isolation-width=0")
     Object.assign(fields, {
       maskDepth: "zwork",
@@ -260,7 +293,8 @@ export function buildArguments(
 const filesForJob = (files, drill, mask) =>
   files.filter(
     (file) =>
-      isMask(file.role) === mask && (file.role !== "drill" || file === drill)
+      isInverted(file.role) === mask &&
+      (file.role !== "drill" || file === drill)
   )
 
 const inputFilename = (role, drillCount, drillIndex) =>
@@ -327,7 +361,10 @@ function plungedWider(program, diameter) {
   return `The ${listed} holes are smaller than the ${millimetres(diameter)} end mill and come out ${millimetres(diameter)} wide.`
 }
 
-/** `laidOut`: Spinnvill laid out the cuts in pcb2gcode's program (`maskProgram`). */
+/**
+ * `laidOut`: Spinnvill laid out the cuts in pcb2gcode's program (`maskProgram`); "laser": it
+ * wrote the laser's moves from pcb2gcode's shapes (`laserProgram`).
+ */
 export function augmentProgram(source, label, request, laidOut = false) {
   const sources = request.files.map(
     (file) =>
@@ -337,12 +374,18 @@ export function augmentProgram(source, label, request, laidOut = false) {
     "; Spinnvill PCB",
     `; Toolpath: ${comment(label)}`,
     ...sources,
-    laidOut
-      ? "; pcb2gcode's setup and end follow unchanged; Spinnvill laid out the passes in each opening. Review setup and tooling before Run."
-      : "; Original machining commands follow unchanged. Review setup and tooling before Run.",
+    augmentNote(laidOut),
     "",
     source,
   ].join("\n")
+}
+
+function augmentNote(laidOut) {
+  if (laidOut === "laser")
+    return "; Spinnvill wrote the laser's moves from pcb2gcode's outlines of the layer; S is the share of full power. The machine's laser mode wraps them when the plate compiles. Review setup and focus before Run."
+  if (laidOut)
+    return "; pcb2gcode's setup and end follow unchanged; Spinnvill laid out the passes in each opening. Review setup and tooling before Run."
+  return "; Original machining commands follow unchanged. Review setup and tooling before Run."
 }
 
 /** Converts Gerber/Excellon text with the pcb2gcode program at `executable`. */
@@ -382,7 +425,7 @@ export async function generate(
     // an outline, milled holes take its cutter, so the Gerbers convert in a job of their own.
     let drillJobs = []
     if (drills.length) drillJobs = drills.map((_file, index) => index)
-    else if (files.some((file) => !isMask(file.role))) drillJobs = [null]
+    else if (files.some((file) => !isInverted(file.role))) drillJobs = [null]
     const jobIndexes =
       millingHoles && files.some((file) => file.role === "outline")
         ? [null, ...drillJobs]
@@ -392,7 +435,7 @@ export async function generate(
       mask: false,
       keepGerbers: index === 0,
     }))
-    if (files.some((file) => isMask(file.role)))
+    if (files.some((file) => isInverted(file.role)))
       conversions.push({ drillIndex: null, mask: true, keepGerbers: true })
     for (const { drillIndex, mask, keepGerbers } of conversions) {
       const remaining = deadline - Date.now()
@@ -427,7 +470,7 @@ export async function generate(
       if (Date.now() > deadline)
         throw new Error("pcb2gcode exceeded its generation time limit.")
       if (signal?.aborted) throw new Error("Generation cancelled.")
-      const jobName = mask ? "Mask layers" : "Gerber files"
+      const jobName = mask ? "Inverted layers" : "Gerber files"
       const heading =
         conversions.length > 1
           ? `[${drills[drillIndex]?.name ?? jobName}]\n`
@@ -473,8 +516,15 @@ export async function generate(
         )
         if (!produced.trim())
           throw new Error(`pcb2gcode produced an empty ${name}.`)
-        const laidOut = isMask(role)
-        const content = laidOut ? maskProgram(produced, parameters) : produced
+        let laidOut = false
+        let content = produced
+        if (isMask(role)) {
+          laidOut = true
+          content = maskProgram(produced, parameters)
+        } else if (isLaser(role)) {
+          laidOut = "laser"
+          content = laserProgram(produced, parameters, role)
+        }
         if (role) {
           requireSingleTool(content, role)
           const wider =
@@ -522,6 +572,10 @@ export async function generate(
       "back.nc",
       "front-mask.nc",
       "back-mask.nc",
+      "front-mask-laser.nc",
+      "back-mask-laser.nc",
+      "front-silk.nc",
+      "back-silk.nc",
       ...drillNames,
       "outline.nc",
     ]
@@ -531,7 +585,7 @@ export async function generate(
       "SVGs show pcb2gcode geometry before back-side mirroring. Spinnvill previews the actual generated CNC coordinates.",
     ]
     if (
-      files.some((file) => file.role === "back" || file.role === "back-mask") ||
+      files.some((file) => sideOf(file.role) === "back") ||
       (drills.length > 0 && parameters.drillSide === "back") ||
       (files.some((file) => file.role === "outline") &&
         parameters.cutSide === "back")
