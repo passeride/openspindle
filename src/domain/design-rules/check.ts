@@ -20,6 +20,7 @@ import type { FixtureKit } from "../fixtures/fixture-kit"
 import { entersSetterClearance } from "../fixtures/makera-z1/setter-clearance"
 import { toolSetterClearance } from "../fixtures/makera-z1/design-rules"
 import { toolSetterPlacement } from "../fixtures/makera-z1/tool-setter-placement"
+import { stockPlacementViolations } from "./stock-placement-rules"
 import { keptNcContext, kindOf } from "../operations/kinds"
 import type { Operation } from "../operations/operation"
 import { ownLine } from "../operations/toolpath-parts"
@@ -244,7 +245,8 @@ function lowestOver(
 function* moveSubjects(
   compiled: CompiledPlate,
   region: Region,
-  radius: (tool: number) => number
+  radius: (tool: number) => number,
+  allowances: ReadonlyMap<string, number>
 ): Generator<MoveSubject> {
   const { spans } = compiled
   let spanIndex = 0
@@ -283,16 +285,32 @@ function* moveSubjects(
       radius(segment.tool)
     )
     if (lowest === null || lowest >= region.top - EPSILON) continue
+    const operationId = operationAt(segment.line)
     yield {
       segment,
-      operationId: operationAt(segment.line),
+      operationId,
       cutting: cutting(segment),
       plungeRate:
         z1 < z0 ? (segment.feed * (z0 - z1)) / Math.hypot(travel, z1 - z0) : 0,
       depth: region.top - lowest,
       under: region.bottom === null ? null : region.bottom - lowest,
+      allowance: (operationId && allowances.get(operationId)) || 0,
     }
   }
+}
+
+/**
+ * How far below the stock each operation is meant to cut, by its id: a dowel hole operation's
+ * depth into the spoilboard, which its own checks bound by the spoilboard's thickness.
+ */
+function spoilboardAllowances(plate: Plate): Map<string, number> {
+  return new Map(
+    plate.operations.flatMap(({ id, source }) =>
+      source.kind === "dowel-holes"
+        ? [[id, source.params.spoilboardDepth] as const]
+        : []
+    )
+  )
 }
 
 /** Ranges merged across their smallest gaps until at most `limit` remain. */
@@ -569,6 +587,11 @@ export function checkDesignRules(
     )
   const programs = programViolations(plate, compiled, settings)
   const setter = toolSetterViolation(plate, compiled, settings, library)
+  // The setup's own problems, and the tool setter's, whatever the moves.
+  const fixed = [
+    ...stockPlacementViolations(plate, settings),
+    ...(setter ? [setter] : []),
+  ]
   const checked = new Set(
     compiled.spans
       .filter((span) => span.bodyStartLine <= span.endLine)
@@ -582,7 +605,7 @@ export function checkDesignRules(
   if (compiled.mode === "empty") {
     notes.push("No moves are checked: the plate has no program.")
     return {
-      violations: sorted(setter ? [...programs, setter] : programs),
+      violations: sorted([...programs, ...fixed]),
       notes,
     }
   }
@@ -590,7 +613,7 @@ export function checkDesignRules(
   if (!region) {
     notes.push("No moves are checked: the plate has no stock and nothing cuts.")
     return {
-      violations: sorted(setter ? [...programs, setter] : programs),
+      violations: sorted([...programs, ...fixed]),
       notes,
     }
   }
@@ -604,7 +627,12 @@ export function checkDesignRules(
 
   const failures = runRules(
     rulesOf("move"),
-    moveSubjects(compiled, region, toolRadii(plate, library)),
+    moveSubjects(
+      compiled,
+      region,
+      toolRadii(plate, library),
+      spoilboardAllowances(plate)
+    ),
     {
       settings,
       group: (move) => move.operationId ?? "",
@@ -647,7 +675,7 @@ export function checkDesignRules(
     }
   })
   return {
-    violations: sorted([...moves, ...programs, ...(setter ? [setter] : [])]),
+    violations: sorted([...moves, ...programs, ...fixed]),
     notes,
   }
 }

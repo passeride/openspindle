@@ -14,6 +14,9 @@ import { fail, ok } from "../primitives"
 import type { OperationKind, ResolveContext, ResolvedNc } from "./kinds"
 import type { Operation, SourceKind } from "./operation"
 import { suppressedParts, withoutParts } from "./toolpath-parts"
+import { resolveLaser } from "../laser/laser-program"
+import { readData } from "../pcb/operation-data"
+import { isLaserRole } from "../pcb/operation-settings"
 import { patternKind } from "./pattern-kind"
 import {
   facingKeepOuts,
@@ -21,6 +24,7 @@ import {
   facingPocketPaths,
   facingEntryFrameIssue,
 } from "./facing"
+import { dowelHolesNc, stockWorkZ } from "./dowel-holes"
 
 const plain = (nc: string): ResolvedNc => ({
   nc,
@@ -126,9 +130,10 @@ export const pcbKind: OperationKind<"pcb"> = {
   phase: () => "machining",
   /**
    * Its program without the parts it suppresses (`withoutParts`), going over where each tool
-   * starts cutting before it goes down (`withTravelAfterChanges`).
+   * starts cutting before it goes down (`withTravelAfterChanges`). A laser's (mask or silkscreen
+   * burnt by a laser) runs in the machine's laser mode instead (`resolveLaser`).
    */
-  resolve: (operation) => {
+  resolve: (operation, plate, context) => {
     const { nc } = operation.source
     if (nc === null)
       return fail(
@@ -144,13 +149,10 @@ export const pcbKind: OperationKind<"pcb"> = {
     const parts = operation.suppressedParts?.length
       ? suppressedParts(operation)
       : null
-    return ok(
-      plain(
-        withTravelAfterChanges(
-          parts ? withoutParts(nc, parts.parts, parts.matched) : nc
-        )
-      )
-    )
+    const kept = parts ? withoutParts(nc, parts.parts, parts.matched) : nc
+    if (isLaserRole(readData(operation.source.data)?.file.role ?? null))
+      return resolveLaser(operation, plate, context, kept)
+    return ok(plain(withTravelAfterChanges(kept)))
   },
 }
 
@@ -184,9 +186,22 @@ const KEPT_NC_KINDS = {
  */
 function keptNcKindOf(operation: Operation): OperationKind<SourceKind> | null {
   const { kind } = operation.source
-  return kind === "probing" || kind === "facing"
+  return kind === "probing" ||
+    kind === "facing" ||
+    kind === "dowel-holes" ||
+    kind === "laser-grid"
     ? null
     : (KEPT_NC_KINDS[kind] as unknown as OperationKind<SourceKind>)
+}
+
+/** Whether an operation burns with a laser: a laser test grid, or a PCB layer a laser burns. */
+export function isLaserOperation(operation: Operation): boolean {
+  const { source } = operation
+  if (source.kind === "laser-grid") return true
+  return (
+    source.kind === "pcb" &&
+    isLaserRole(readData(source.data)?.file.role ?? null)
+  )
 }
 
 /**
@@ -212,6 +227,16 @@ export function machiningPrograms(
         facingNc(operation.source.params, operation.source.tool, keepOuts),
       ]
     }
+    if (operation.source.kind === "dowel-holes") {
+      // Without the library's cutter, the holes are where they plunge, to their diameter.
+      const { params, tool } = operation.source
+      if (params.installed) return []
+      const z = stockWorkZ(plate.setup)
+      if (!z || !params.points.length) return [null]
+      return [dowelHolesNc(params, tool, params.holeDiameter, z)]
+    }
+    // A laser burns the surface rather than cutting: it is not where the plate is machined.
+    if (isLaserOperation(operation)) return []
     const kind = keptNcKindOf(operation)
     if (!kind || kind.phase(operation) === "setup") return []
     const resolved = kind.resolve(operation, plate, context)

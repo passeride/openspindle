@@ -15,19 +15,19 @@ Spinnvill is a desktop app for preparing, checking and running jobs on a Makera 
 
 Spinnvill keeps OpenSpindle's Makera Z1 controller, plate-based workspace, NC import, Fusion 360 integration, PCB workflows and firmware-aware preview, and extends them into a more complete workshop environment. The following comparison describes the features on Spinnvill's `main` branch, not necessarily every downloadable release. It is relative to [upstream OpenSpindle](https://github.com/openspindle/openspindle); see the [live source comparison](https://github.com/passeride/openspindle/compare/openspindle:main...passeride:main) for the exact code differences.
 
-| Area | What's added or extended in Spinnvill |
-| --- | --- |
-| Built-in CAM | Dedicated Facing wizard, cutting-data calculator, reusable machining processes and parametric engraving |
-| FreeCAD | Job/operation handoff with stock, finished model, material and shared cutter library |
-| Patterns & textures | Mathematical XYZ formulas, ten presets, multiple layers, masks, cutout, JSON recipes and G-code |
-| Simulation & 3D | Stock-removal playback, V-bit geometry, selectable height-field/volumetric engines, reference models and layer controls |
-| Machine connectivity | Experimental USB serial alongside TCP/Wi-Fi, more resilient session handling |
-| Machine protection | Tool-setter visualization, clearance and spindle-start checks, bounded probing safeguards |
-| Operator controls | SpaceMouse, gamepad Step jogging, live feed/spindle overrides and spindle fan control |
-| Probing & metrology | Optional guided setup, inspection, repeatability, probe-tip and Anchor 1 calibration |
-| Job history | Persistent archives of actual runs, original/prepared NC, frozen setup and optional camera images |
-| Always-on host | Authenticated browser monitor, remote FreeCAD inbox, shared library and dual-camera timelapses |
-| Desktop & workflow | Linux AppImage builds, fork CI packages, Save/Save As, persistent navigation preferences and Spinnvill branding |
+| Area                 | What's added or extended in Spinnvill                                                                                   |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| Built-in CAM         | Dedicated Facing wizard, cutting-data calculator, reusable machining processes and parametric engraving                 |
+| FreeCAD              | Job/operation handoff with stock, finished model, material and shared cutter library                                    |
+| Patterns & textures  | Mathematical XYZ formulas, ten presets, multiple layers, masks, cutout, JSON recipes and G-code                         |
+| Simulation & 3D      | Stock-removal playback, V-bit geometry, selectable height-field/volumetric engines, reference models and layer controls |
+| Machine connectivity | Experimental USB serial alongside TCP/Wi-Fi, more resilient session handling                                            |
+| Machine protection   | Tool-setter visualization, clearance and spindle-start checks, bounded probing safeguards                               |
+| Operator controls    | SpaceMouse, gamepad Step jogging, live feed/spindle overrides and spindle fan control                                   |
+| Probing & metrology  | Optional guided setup, inspection, repeatability, probe-tip and Anchor 1 calibration                                    |
+| Job history          | Persistent archives of actual runs, original/prepared NC, frozen setup and optional camera images                       |
+| Always-on host       | Authenticated browser monitor, remote FreeCAD inbox, shared library and dual-camera timelapses                          |
+| Desktop & workflow   | Linux AppImage builds, fork CI packages, Save/Save As, persistent navigation preferences and Spinnvill branding         |
 
 ### Built-in CAM and guided setup
 
@@ -48,6 +48,16 @@ See [Guided workshop](docs/guided-workshop.md).
 - Standalone Rust engine with native CLI and WebAssembly builds, plus a browser editor and labelled local JavaScript fallback.
 
 See [Patterns / Textures](docs/patterns.md) and [the standalone engine](patterns/README.md).
+
+### Laser module
+
+- Runs the Makera Z1 Laser Module (5 W, 450 nm) in the Z1's laser mode (`M321`/`M322`): the firmware takes the module as T8888 and measures it, power is `S` on burning moves, and travel is `G0`, which never fires the laser.
+- PCB laser operations: burn the cured UV solder mask off the pads (Front/Back mask (laser), with a pad inset) and mark the silkscreen into it (Front/Back silkscreen (laser)), rastered across the layer (firing only inside shapes) or traced and filled shape by shape, at your power, speed, passes and spacing.
+- A laser test grid of squares, or rows of round pads, at a range of powers and speeds, to find your settings.
+- A laser material library beside the tools: settings by material and purpose for each laser, with where they came from and whether they are verified, seeded with Makera's published laser table and Z1 test grid results; laser layers take their settings from a material, and a test grid's best cell saves as one.
+- Wear goggles rated for 450 nm and keep the enclosure closed. Not yet run on a real Z1.
+
+See [Laser](docs/laser.md).
 
 ### FreeCAD integration and shared tooling
 
@@ -128,6 +138,7 @@ See [Always-on host](docs/always-on-host.md) and [Two cameras and job timelapses
 - Playback of the program as the firmware runs it, timed as the Z1's planner would move it by the machine's own limits, with how long it takes and the depth and width of cut
 - The G-code exactly as the machine receives it, and a glossary of the Z1's codes (**Help › G-code Glossary**)
 - A run checklist, upload read-back and large programs sent in parts
+- Running only some of a plate's operations, such as **Run only this** or **Run from here**, without changing the plate
 - Guided probing, inspection reports with JSON/CSV export, repeatability measurements, reviewed measurement-to-setup proposals and bounded physical probe positioning/calibration
 - Guided stock/workholding/origin/tool setup, editable facing with a feeds and speeds assistant, reusable local processes and sampled stock-removal playback
 - The job followed live in the 3D view, with the moves ahead, where the probe touches next and the time left
@@ -138,7 +149,7 @@ See [Always-on host](docs/always-on-host.md) and [Two cameras and job timelapses
 - A firmware configuration editor with verified saves, a saved vacuum-power default, and work-light brightness for each appearance with an inactivity timer; the machine's own light timer, which darkens a dimmed light as a job starts, turned off from the Device page
 - A tool library with Fusion 360 import and Makera, Genmitsu, SpeTool, Dreanique and FoxAlien catalogs
 - STEP-NC project files with Save/Save As, a centered filename and unsaved-change marker, and NC export with the plate's setup
-- Built-in PCB preparation from KiCad Gerber and Excellon files, using your local pcb2gcode installation
+- Built-in PCB preparation from KiCad Gerber and Excellon files, using your local pcb2gcode installation; solder mask is cleared off the pads by milling (a flat end mill, V-bit or spring-loaded engraver, inside a pad inset) or by the laser
 - Parametric watch dial **Patterns / Textures**: edit mathematical XYZ formulas, explore guilloché presets with sliders, preview and export G-code, or add a reusable Pattern operation from Prepare
 - Error reports and logs under your control; no account or cloud service
 - An app for Windows, and a signed and notarized app for Apple silicon and Intel Macs, that update themselves
@@ -181,6 +192,7 @@ Machine behaviour follows the source of [Makera's Z1 firmware](https://github.co
 - tool changes, including the bare `M6` and `M3` lines pcb2gcode writes
 - Stop ending in Alarm
 - programs sent in parts
+- the laser module and laser mode ([laser](docs/laser.md#not-yet-verified-on-a-real-z1))
 
 Importing, previewing and saving projects never send anything to the machine. Machining Run lives on the Job tab; the Anchor 1 calibration guide offers explicit temporary tool-setter and bounded-contact runs with progress, tool-change prompts and Stop, without adding project plates. The Device tab explicitly saves firmware configuration and vacuum defaults; startup settings take effect after a separate restart. Work-light preferences can adjust brightness while idle and turn the light off after the configured inactivity period. Controls the machine's state does not allow are refused, and a command whose outcome is unknown is never retried. Stop does not replace the machine's emergency stop.
 
@@ -193,7 +205,8 @@ If something behaves differently, **Help › Export Protocol Trace…** saves th
 - [Metrology](docs/metrology.md), [probe calibration](docs/probe-calibration.md) and [manual hardware test checklist](TESTING-NOW.md)
 - [Guided workshop](docs/guided-workshop.md): setup, facing, cutting presets, measurement proposals, reusable processes, material removal and simulator trials
 - [Probing](docs/probing.md): [Z surface](docs/touch-off.md), [height map](docs/height-map.md), [outline trace](docs/outline-trace.md), and [corners and centres](docs/3d-probing.md) with the 3D probe
-- [PCB operations](docs/pcb.md) from KiCad Gerber and Excellon files, and setting up pcb2gcode
+- [PCB operations](docs/pcb.md) from KiCad Gerber and Excellon files, their [process order](docs/pcb.md#process-order), and setting up pcb2gcode, with [dowel holes](docs/dowel-holes.md) to put a board back or flip it on locating pins
+- [Laser](docs/laser.md): the Z1 laser module, PCB mask and silkscreen, the test grid and the laser material library
 - [Patterns / Textures](docs/patterns.md): a standalone Rust/WASM formula generator, ten engraving presets, and editing a Spinnvill operation
 - [Fusion 360](docs/fusion360.md): install the add-in, connect, and import and update NC programs
 - [Stored anchors](docs/stored-anchors.md), [models](docs/models.md) and [design rules](docs/design-rules.md)

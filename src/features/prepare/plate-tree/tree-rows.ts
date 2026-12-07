@@ -1,4 +1,5 @@
 import { isProgramFileName } from "@/app/workspace/import-files"
+import { operationLabel } from "@/domain/operations/operation-label"
 import { compilePlate } from "@/domain/compile/compile"
 import type { CompiledPlate, CompiledSection } from "@/domain/compile/compile"
 import { diagnosticOperation } from "@/domain/diagnostics"
@@ -43,6 +44,16 @@ export type TreeRow =
   | (RowBase & {
       readonly kind: "fixture"
       readonly instance: FixtureInstance
+    })
+  /**
+   * A Dowel holes operation's pins, among the fixtures: they follow the operation, which they are
+   * edited in (`standingPins`).
+   */
+  | (RowBase & {
+      readonly kind: "dowel-pins"
+      readonly operation: Operation
+      /** Already installed, rather than put in after the operation. */
+      readonly installed: boolean
     })
   /** The plate's operations, in the order they run; `owner` is the plate's label. */
   | (RowBase & {
@@ -213,23 +224,45 @@ function fixturesRow(
   const placed = namedFixtures(
     plate.setup.fixtures.filter((instance) => instance.enabled)
   )
+  const pins = plate.operations.flatMap((operation): TreeRow[] => {
+    const { source } = operation
+    if (source.kind !== "dowel-holes" || !source.params.points.length) return []
+    const installed = source.params.installed === true
+    const name = installed
+      ? "Dowel pins"
+      : `Dowel pins · after ${operationLabel(operation)}`
+    return [
+      {
+        kind: "dowel-pins",
+        id: `dowel-pins:${plate.id}:${operation.id}`,
+        plate,
+        operation,
+        installed,
+        label: name,
+        search: `${search} ${name}`,
+        subRows: [],
+      },
+    ]
+  })
   return {
     kind: "fixtures",
     id: `fixtures:${plate.id}`,
     plate,
     owner,
-    count: placed.length,
+    count: placed.length + pins.length,
     label,
     search,
-    subRows: placed.map(({ instance, name }) => ({
-      kind: "fixture",
-      id: `fixture:${plate.id}:${instance.id}`,
-      plate,
-      instance,
-      label: name,
-      search: `${search} ${name}`,
-      subRows: [],
-    })),
+    subRows: placed
+      .map(({ instance, name }): TreeRow => ({
+        kind: "fixture",
+        id: `fixture:${plate.id}:${instance.id}`,
+        plate,
+        instance,
+        label: name,
+        search: `${search} ${name}`,
+        subRows: [],
+      }))
+      .concat(pins),
   }
 }
 
@@ -255,8 +288,9 @@ export function buildTreeRows(
     const operationsSearch = `${plateSearch} Operations`
     const operations = plate.operations.map((operation, position): TreeRow => {
       const phase = operationPhase(operation)
-      const operationLabel = treeLabel(operation.name)
-      const search = `${operationsSearch} ${operationLabel} ${PHASE_LABELS[phase]}`
+      // What it does first; its full name (with the file's) is still found and in its tooltip.
+      const shown = treeLabel(operationLabel(operation))
+      const search = `${operationsSearch} ${shown} ${operation.name} ${PHASE_LABELS[phase]}`
       return {
         kind: "operation",
         id: `operation:${operation.id}`,
@@ -266,7 +300,7 @@ export function buildTreeRows(
         count: plate.operations.length,
         phase,
         errors: errorsOf(diagnostics, operation.id),
-        label: operationLabel,
+        label: shown,
         search,
         subRows: [
           ...operationChildren(

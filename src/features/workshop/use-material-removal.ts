@@ -15,6 +15,7 @@ import type { Tool } from "@/domain/tools/tool"
 import { readNcBlock } from "@/machine/contract"
 import { PLAIN_NC, readNcUnit } from "@/domain/compile/nc-unit"
 import { kitForPlate } from "@/domain/fixtures/catalog"
+import { isLaserOperation } from "@/domain/operations/kept-nc"
 import { implicitToolMoves } from "@/domain/tools/implicit-tool"
 import { toViewerPlate } from "@/features/viewer/viewer-plate"
 import {
@@ -60,7 +61,9 @@ function removalInput(
         problem:
           "An operation has no supported preview. Generate or remove it before previewing material removal.",
       }
-    if (source.kind === "facing") continue
+    if (source.kind === "facing" || source.kind === "dowel-holes") continue
+    // A laser burns the surface: it removes nothing the preview shows.
+    if (source.kind === "laser-grid" || isLaserOperation(operation)) continue
     const nc = source.nc
     if (!nc)
       return {
@@ -110,9 +113,13 @@ function removalInput(
     min[2] + stock.height,
   ]
   const segments: RemovalInput["segments"] = []
+  // Probing and lasers remove nothing.
   const probeOperations = new Set(
     plate.operations
-      .filter((operation) => operation.source.kind === "probing")
+      .filter(
+        (operation) =>
+          operation.source.kind === "probing" || isLaserOperation(operation)
+      )
       .map((operation) => operation.id)
   )
   const probeSpans = shown.compiled.spans.filter((span) =>

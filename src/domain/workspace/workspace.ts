@@ -6,6 +6,11 @@ import type {
 } from "@/domain/fixtures/definitions"
 import { withInstanceOrigin } from "@/domain/fixtures/definitions"
 import type { Tool } from "@/domain/tools/tool"
+import {
+  LASER_MATERIAL_LIMIT,
+  LaserMaterialSchema,
+} from "@/domain/laser/laser-material"
+import type { LaserMaterial } from "@/domain/laser/laser-material"
 import type { Stock } from "@/domain/stock/stock"
 import type { MarkedStock } from "@/domain/nc/stock-markers"
 import { kitForPlate } from "../fixtures/catalog"
@@ -80,6 +85,8 @@ export type WorkspaceState = {
   readonly stocks: readonly Stock[]
   readonly defaultToolId: string | null
   readonly defaultStockId: string | null
+  /** The laser material library: settings by material and purpose, kept beside the tools. */
+  readonly laserMaterials: readonly LaserMaterial[]
   readonly project: WorkspaceProject
   readonly heightMaps: Readonly<Record<string, HeightMap>>
   /**
@@ -285,6 +292,11 @@ export type WorkspaceCommand =
       readonly type: "library.stocks"
       readonly stocks: readonly Stock[]
       readonly defaultStockId?: string | null
+    }
+  /** The laser material library, replaced: each material valid, ids unique. */
+  | {
+      readonly type: "library.laserMaterials"
+      readonly materials: readonly LaserMaterial[]
     }
   | {
       /** Saved as a project file. */
@@ -897,6 +909,17 @@ function commandResult(
             ? state.defaultStockId
             : command.defaultStockId,
       })
+    case "library.laserMaterials": {
+      const issue = schemaIssue(
+        LaserMaterialSchema.array().max(LASER_MATERIAL_LIMIT),
+        command.materials
+      )
+      if (issue) return fail(issue)
+      const ids = new Set(command.materials.map((material) => material.id))
+      if (ids.size !== command.materials.length)
+        return fail("Two laser materials have the same id.")
+      return ok({ ...state, laserMaterials: command.materials })
+    }
     case "project.saved":
       return ok({
         ...state,

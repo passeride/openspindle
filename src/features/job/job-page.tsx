@@ -6,7 +6,14 @@ import {
   useSelectedPlate,
   useWorkspace,
 } from "@/app/workspace/workspace-context"
-import { activePlate } from "@/domain/plate/active"
+import {
+  isSuppressed,
+  runPlate,
+  skippedOperations,
+} from "@/domain/plate/active"
+import type { Operation } from "@/domain/operations/operation"
+import type { Plate } from "@/domain/plate/plate"
+import { useSkippedOperations } from "@/app/job/run-selection"
 import { firstToolChange } from "@/machine/contract"
 import { useFreshTelemetry } from "@/platform/machine"
 import {
@@ -64,10 +71,16 @@ function JobPanel({
   view,
   subject,
   check,
+  source,
+  skipped,
 }: {
   view: JobView
   subject: JobSubject | null
   check: ProgramCheck
+  /** The selected plate itself, whose operations Run may include or leave out. */
+  source: Plate | null
+  /** The operations the plate machines that Run leaves out. */
+  skipped: readonly Operation[]
 }) {
   const actions = useJobActions()
   const calibrationRun = useCalibrationRunRecord()
@@ -80,19 +93,22 @@ function JobPanel({
   const library = useWorkspace((state) => state.tools)
   // The machine holds the program's first tool: Run may keep it rather than change to it.
   const held = useFreshTelemetry()?.tool ?? null
-  const source = subject?.compiled.program.source ?? null
+  const program = subject?.compiled.program.source ?? null
   const firstTool = useMemo(
-    () => (source === null ? null : firstToolChange(source)),
-    [source]
+    () => (program === null ? null : firstToolChange(program)),
+    [program]
   )
   const [keep, setKeep] = useState(false)
   const keepable =
     view.kind === "idle" && firstTool !== null && held === firstTool
   const keptTool = keepable && keep ? firstTool : null
+  const idle = view.kind === "idle"
   const checklist = useRunChecklist(
     subject?.plate ?? null,
     subject?.compiled ?? null,
-    check
+    check,
+    idle ? skipped : [],
+    idle && source ? source.operations.filter(isSuppressed) : []
   )
   const run: MachineAction = {
     reason:
@@ -155,6 +171,7 @@ function JobPanel({
               }
               actions={actions}
               checklist={checklist}
+              choosable={idle ? source : null}
               parts={Math.max(1, preparedProgram(check)?.parts.length ?? 1)}
             />
           )}
@@ -234,14 +251,24 @@ export function JobPage({
 }) {
   const view = useJobView()
   const selectedPlate = useSelectedPlate()
-  const selectedCompiled = useCompiledPlate(selectedPlate)
-  // The plate as it machines: what Run checks, sends and follows.
+  const skippedIds = useSkippedOperations()
+  // The plate as Run machines it, without the operations it skips: what Run checks, previews,
+  // sends and follows.
+  const runnable = useMemo(
+    () => (selectedPlate ? runPlate(selectedPlate, skippedIds) : null),
+    [selectedPlate, skippedIds]
+  )
+  const skipped = useMemo(
+    () => (selectedPlate ? skippedOperations(selectedPlate, skippedIds) : []),
+    [selectedPlate, skippedIds]
+  )
+  const selectedCompiled = useCompiledPlate(runnable)
   const selected = useMemo(
     () =>
-      selectedPlate && selectedCompiled
-        ? { plate: activePlate(selectedPlate), compiled: selectedCompiled }
+      runnable && selectedCompiled
+        ? { plate: runnable, compiled: selectedCompiled }
         : null,
-    [selectedPlate, selectedCompiled]
+    [runnable, selectedCompiled]
   )
   const subject = jobSubject(view, selected)
   const check = useCompiledProgramCheck(subject?.compiled ?? null)
@@ -275,7 +302,13 @@ export function JobPage({
         maxSize={640}
         groupResizeBehavior="preserve-pixel-size"
       >
-        <JobPanel view={view} subject={subject} check={check} />
+        <JobPanel
+          view={view}
+          subject={subject}
+          check={check}
+          source={selectedPlate}
+          skipped={skipped}
+        />
       </ResizablePanel>
       <ResizableHandle withHandle aria-label="Resize job panel" />
       <ResizablePanel id="job-viewer" minSize={320}>

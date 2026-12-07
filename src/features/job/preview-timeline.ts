@@ -44,6 +44,9 @@ type Mark = Pick<PreviewTick, "kind" | "label">
 /** The pause compiling writes before an operation that pauses before it: an M0. */
 const STOP_BEFORE: Mark = { kind: "pause", label: "Pause (M0)" }
 
+/** The pause compiling writes after Dowel holes, to put the pins in: an M0. */
+const INSTALL_PINS: Mark = { kind: "pause", label: "Install dowel pins (M0)" }
+
 /**
  * The timelines of compiled programs, with the sections, operations and probing each was built
  * from. A plate whose operations did not change keeps its program object and its sections.
@@ -124,6 +127,7 @@ function timelineOf(
   // The NC's own pauses are sections; those compiling adds before operations are not.
   for (const point of pausePoints)
     if (point.reason === "stop-before") mark(point.line, STOP_BEFORE)
+    else if (point.reason === "install-pins") mark(point.line, INSTALL_PINS)
   const steps: PreviewStep[] = []
   const ticks: PreviewTick[] = []
   for (let index = 0; index < program.lines.length; index++) {

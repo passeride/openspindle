@@ -3,6 +3,8 @@ import type {
   CompiledSection,
   PausePoint,
 } from "@/domain/compile/compile"
+import { kitForPlate } from "@/domain/fixtures/catalog"
+import { laserEntryFor } from "@/domain/laser/laser-operation"
 import type { Operation } from "@/domain/operations/operation"
 import type { Plate, PlateTool } from "@/domain/plate/plate"
 import { programParts } from "@/machine/contract"
@@ -144,14 +146,23 @@ export function pausePointAt(
 export const pauseKey = (job: JobState, wait: JobWait) =>
   `${job.id}:${wait.line ?? "-"}:${wait.since}`
 
+/**
+ * The plate's entry for the tool number the machine waits for: its numbered entry, else the
+ * laser its laser operations run with when the number is the one its machine takes the laser as.
+ */
+function requestedEntry(plate: Plate, number: number): PlateTool | null {
+  return (
+    plate.tools.find((tool) => tool.number === number) ??
+    laserEntryFor(plate, kitForPlate(plate).laser, number)
+  )
+}
+
 function toolRequest(
   session: JobSession | null,
   number: number | null
 ): ToolRequest {
   const entry =
-    number === null
-      ? null
-      : (session?.plate.tools.find((tool) => tool.number === number) ?? null)
+    number === null || !session ? null : requestedEntry(session.plate, number)
   const tool = entry?.toolId
     ? (session?.tools.find((item) => item.id === entry.toolId) ?? null)
     : null

@@ -17,6 +17,8 @@ export type AddedOperation = TransferableOperation & {
    * holds there: binding keeps a held entry's tool (`bindTools`), which `preferredTools` cannot.
    */
   readonly assignedTools?: ReadonlyMap<number | null, string>
+  /** Where among the plate's operations it goes; at their end without. */
+  readonly index?: number
 }
 
 /**
@@ -40,6 +42,7 @@ export function useAddOperation({ stock = true }: { stock?: boolean } = {}) {
       plateId: plate.id,
       operation: added.operation,
       preferredTools: added.preferredTools,
+      ...(added.index !== undefined && { index: added.index }),
     }
     const commands: WorkspaceCommand[] = [
       ...(plate === selected

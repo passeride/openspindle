@@ -15,7 +15,11 @@ import {
   useWorkspace,
 } from "@/app/workspace/workspace-context"
 import type { Plate } from "@/domain/plate/plate"
+import { isLaser } from "@/domain/tools/tool"
 import type { Tool } from "@/domain/tools/tool"
+import { kitForDevice } from "@/domain/fixtures/catalog"
+import type { MachineLaser } from "@/domain/fixtures/fixture-kit"
+import { isLaserOperation, laserEntry } from "@/domain/laser/laser-operation"
 import { OptionSelect } from "@/components/option-select"
 import { Hint } from "@/components/workspace/hint"
 import { ReasonButton } from "@/components/workspace/reason-button"
@@ -26,13 +30,38 @@ const TOOL_HINT =
   "Set records the tool as the one in the spindle without measuring it, so the tool offset stays: for a bit you installed and set work Z with by hand. Change runs the machine's tool change: it waits for the tool to be installed, then measures it on the tool setter."
 
 /**
- * The tools to set or change to: none, the selected plate's table by number and name, and the
- * one the machine holds where the table does not have it.
+ * The laser module to set or change to, under the number the device's kit takes it as: the one
+ * the selected plate's laser operations run with, else the library's first laser; null for a
+ * device without a laser, or no laser tool.
+ */
+function laserOption(
+  laser: MachineLaser | null,
+  plate: Plate | null,
+  library: readonly Tool[]
+) {
+  if (!laser) return null
+  const operation = plate?.operations.find(isLaserOperation)
+  const entry = plate && operation ? laserEntry(operation, plate) : null
+  const planned = library.find(
+    (tool) => tool.id === entry?.toolId && isLaser(tool)
+  )
+  const tool = planned ?? library.find(isLaser)
+  if (!tool) return null
+  return {
+    value: laser.toolNumber,
+    label: `T${laser.toolNumber} · ${tool.name}`,
+  }
+}
+
+/**
+ * The tools to set or change to: none, the selected plate's table by number and name, the laser
+ * module as the device's kit takes it, and the one the machine holds where none of those is it.
  */
 function toolOptions(
   plate: Plate | null,
   library: readonly Tool[],
-  held: number | null
+  held: number | null,
+  laser: MachineLaser | null
 ) {
   const entries = (plate?.tools ?? [])
     .flatMap(({ number, toolId }) =>
@@ -49,6 +78,9 @@ function toolOptions(
       }
     }),
   ]
+  const laserTool = laserOption(laser, plate, library)
+  if (laserTool && !options.some(({ value }) => value === laserTool.value))
+    options.push(laserTool)
   if (held !== null && !options.some(({ value }) => value === held))
     options.push({ value: held, label: toolText(held) })
   return options
@@ -88,7 +120,8 @@ export function DeviceToolCard({
   let setterState = "Unknown"
   if (setterTriggered === true) setterState = "Triggered"
   if (setterTriggered === false) setterState = "Released"
-  const options = toolOptions(plate, library, held)
+  const laser = device ? (kitForDevice(device.model)?.laser ?? null) : null
+  const options = toolOptions(plate, library, held, laser)
   const label = (tool: number) =>
     options.find(({ value }) => value === tool)?.label ?? toolText(tool)
   const tool = choice ?? held ?? -1
