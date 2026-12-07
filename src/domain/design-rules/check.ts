@@ -25,6 +25,8 @@ import type { Operation } from "../operations/operation"
 import { ownLine } from "../operations/toolpath-parts"
 import type { Plate } from "../plate/plate"
 import { capitalize } from "../primitives"
+import { PCB_SIDE_RULES } from "../pcb/rules"
+import { failureDiagnostic } from "../rules/diagnostics"
 import { rulesOf } from "../rules/rules"
 import { programSubject } from "../rules/stages"
 import type { MoveSubject, StageFailure } from "../rules/stages"
@@ -533,6 +535,41 @@ function programViolations(
 }
 
 /**
+ * What the checks of a plate's PCB as a whole (`PCB_SIDE_RULES`) find, as violations: also shown
+ * with the operations they are about, they are design problems of the plate, not of one program.
+ */
+function boardViolations(
+  plate: Plate,
+  compiled: CompiledPlate,
+  settings: RuleSettings
+): DesignRuleViolation[] {
+  const kit = kitForPlate(plate)
+  const subjects = plate.operations.map((operation) => ({
+    operation,
+    plate,
+    kit,
+    compiled,
+  }))
+  return runRules(PCB_SIDE_RULES, subjects, {
+    settings,
+    machine: kit.id,
+  }).map((failure) => {
+    const diagnostic = failureDiagnostic(
+      failure,
+      operationSubject(failure.first.operation.id)
+    )
+    return {
+      ...diagnostic,
+      rule: failure.rule.id,
+      label: failure.rule.label,
+      suggestion: diagnostic.advice ?? IGNORE.label,
+      lineCount: 0,
+      lines: [],
+    }
+  })
+}
+
+/**
  * Checks a plate's compiled program against the move rules and its machine's program rules, as a
  * project's settings report them: each rule its moves break, per operation, with how often and
  * where, and each program rule the operations' own NC breaks, even an operation the program
@@ -567,7 +604,11 @@ export function checkDesignRules(
           (order.get(diagnosticOperation(b)) ?? -1) ||
         ruleOrder.indexOf(a.rule) - ruleOrder.indexOf(b.rule)
     )
-  const programs = programViolations(plate, compiled, settings)
+  // The board's own problems (holes or outline off its copper's side), whatever the moves.
+  const programs = [
+    ...programViolations(plate, compiled, settings),
+    ...boardViolations(plate, compiled, settings),
+  ]
   const setter = toolSetterViolation(plate, compiled, settings, library)
   const checked = new Set(
     compiled.spans

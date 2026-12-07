@@ -30,6 +30,13 @@ export type RunFix =
   | { readonly kind: "read-anchors"; readonly label: string }
   /** Opens the height map the machine applies, with its work Z. */
   | { readonly kind: "height-map"; readonly label: string }
+  /** A change to the plate a diagnostic offers, made as Prepare makes it (`useQuickFix`). */
+  | {
+      readonly kind: "quick-fix"
+      readonly label: string
+      readonly plateId: string
+      readonly fix: QuickFix
+    }
   /** Checks the plate's design rules in Prepare, which shows what the check finds. */
   | {
       readonly kind: "design-rules"
@@ -104,8 +111,14 @@ const OPEN_PREPARE: RunFix = {
   search: {},
 }
 
-/** Diagnostic quick fixes lead to Prepare, except machine actions, which run here. */
-export function fixFor(diagnostic: Diagnostic): RunFix {
+/**
+ * Diagnostic quick fixes lead to Prepare, except machine actions, which run here, and changes to
+ * the plate (`plateId`), which are made from here and show the change in Prepare.
+ */
+export function fixFor(
+  diagnostic: Diagnostic,
+  plateId: string | null = null
+): RunFix {
   const fix = diagnostic.fix
   const operation = diagnosticOperation(diagnostic)
   if (!fix)
@@ -130,11 +143,22 @@ export function fixFor(diagnostic: Diagnostic): RunFix {
         label: "Open operation",
         search: { operation: fix.operationId },
       }
+    case "pcb-side":
+      return plateId
+        ? { kind: "quick-fix", label, plateId, fix }
+        : {
+            kind: "prepare",
+            label: "Open operation",
+            search: { operation: fix.operationId },
+          }
+    case "add-height-map":
+      return plateId ? { kind: "quick-fix", label, plateId, fix } : OPEN_PREPARE
   }
 }
 
 const OPERATION_FIXES: ReadonlySet<QuickFix["kind"]> = new Set([
   "edit-operation",
+  "pcb-side",
 ])
 
 const isToolDiagnostic = (diagnostic: Diagnostic) =>
@@ -149,14 +173,17 @@ const summary = (diagnostic: Diagnostic, count: number) =>
   count > 1 ? `${diagnostic.message} (+${count - 1} more)` : diagnostic.message
 
 /** Errors fail the check; warnings pass with a note. */
-function diagnosticsResult(diagnostics: readonly Diagnostic[]): RunCheckResult {
+function diagnosticsResult(
+  diagnostics: readonly Diagnostic[],
+  plateId: string | null = null
+): RunCheckResult {
   const errors = blocking(diagnostics)
   const error = errors.at(0)
-  if (error) return fail(summary(error, errors.length), fixFor(error))
+  if (error) return fail(summary(error, errors.length), fixFor(error, plateId))
   const warning = diagnostics.at(0)
   return warning
     ? {
-        ...pass(summary(warning, diagnostics.length), fixFor(warning)),
+        ...pass(summary(warning, diagnostics.length), fixFor(warning, plateId)),
         warning: true,
       }
     : pass()
@@ -197,11 +224,14 @@ export const deviceConnected: RunCheckRow = {
 export const plateCompiles: RunCheckRow = {
   id: "program",
   label: "Plate compiles",
-  show: ({ runFailures, diagnostics }) => {
+  show: ({ plate, runFailures, diagnostics }) => {
     const failure = runFailures.find(({ rule }) => rule.chain === PLATE_CHAIN)
     if (failure)
       return fail(failure.rule.explain(failure).problem, OPEN_PREPARE)
-    return diagnosticsResult(diagnostics.filter(isProgramDiagnostic))
+    return diagnosticsResult(
+      diagnostics.filter(isProgramDiagnostic),
+      plate?.id ?? null
+    )
   },
 }
 
@@ -210,7 +240,7 @@ export const toolsAssigned: RunCheckRow = {
   label: "Tools assigned",
   show: ({ plate, diagnostics }) =>
     plate
-      ? diagnosticsResult(diagnostics.filter(isToolDiagnostic))
+      ? diagnosticsResult(diagnostics.filter(isToolDiagnostic), plate.id)
       : pending("Waits for a plate."),
 }
 
@@ -219,7 +249,7 @@ export const operationsCurrent: RunCheckRow = {
   label: "Operations up to date",
   show: ({ plate, diagnostics }) =>
     plate
-      ? diagnosticsResult(diagnostics.filter(isOperationDiagnostic))
+      ? diagnosticsResult(diagnostics.filter(isOperationDiagnostic), plate.id)
       : pending("Waits for a plate."),
 }
 
@@ -284,7 +314,8 @@ export const matchesMachine: RunCheckRow = {
     return diagnosticsResult(
       runFailures
         .filter(({ rule }) => rule.chain !== PLATE_CHAIN)
-        .map(runDiagnostic)
+        .map(runDiagnostic),
+      plate.id
     )
   },
 }

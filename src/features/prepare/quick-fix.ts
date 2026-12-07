@@ -7,9 +7,19 @@ import { operationStart } from "@/domain/design-rules/check"
 import { resolvedFileSource } from "@/domain/design-rules/program-rules"
 import type { QuickFix } from "@/domain/diagnostics"
 import { kitForPlate } from "@/domain/fixtures/catalog"
+import { heightMapIndex } from "@/domain/pcb/rules"
+import { withSide } from "@/domain/pcb/sides"
 import type { Plate } from "@/domain/plate/plate"
+import {
+  strategyBlocked,
+  strategyById,
+  strategyUnsupported,
+} from "@/domain/probing/strategies"
+import type { WorkspaceCommand } from "@/domain/workspace/workspace"
 import { machineId } from "@/machine/contract"
+import { defaultProbe } from "@/features/probing/probe-tools"
 import { openDialog } from "@/features/shell/dialogs"
+import { probingOperation } from "./add-operation/probing-picker"
 import { useMachineSnapshot, useReadAnchors } from "@/platform/machine"
 import { usePrepareSelection } from "./plate-tree/use-prepare-selection"
 
@@ -19,6 +29,8 @@ export const QUICK_FIX_LABELS: Record<QuickFix["kind"], string> = {
   "show-height-map": "Show height map",
   "edit-operation": "Edit",
   "resolve-rule": "Apply",
+  "pcb-side": "Align",
+  "add-height-map": "Add height map",
 }
 
 /**
@@ -105,10 +117,102 @@ function useResolveRule() {
   }
 }
 
+/**
+ * Sets a PCB operation to machine from the side a fix gives and leaves it pending, then selects
+ * it: its editor generates its program again.
+ */
+function usePcbSide() {
+  const workspace = useWorkspaceStore()
+  const selection = usePrepareSelection()
+  return (plateId: string, fix: Extract<QuickFix, { kind: "pcb-side" }>) => {
+    const plate = workspace.state.plates.find((item) => item.id === plateId)
+    const operation = plate?.operations.find(
+      (item) => item.id === fix.operationId
+    )
+    if (operation?.source.kind !== "pcb") return
+    const data = withSide(operation.source.data, fix.side, fix.mirrorAxis)
+    const result = workspace.dispatch({
+      type: "operation.source",
+      plateId,
+      operationId: operation.id,
+      source: { ...operation.source, data, nc: null },
+      expectedRevision: operation.revision,
+    })
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
+    selection.selectOperation(plateId, operation.id)
+  }
+}
+
+/**
+ * Adds a Height map probing operation where its plate's copper isolation needs it
+ * (`heightMapIndex`), with the probe Probing would add it with, and selects it.
+ */
+function useAddHeightMap() {
+  const workspace = useWorkspaceStore()
+  const selection = usePrepareSelection()
+  return (plateId: string) => {
+    const plate = workspace.state.plates.find((item) => item.id === plateId)
+    if (!plate) return
+    const kit = kitForPlate(plate)
+    const machine = kit.probing
+    const strategy = strategyById("height-map")
+    if (!machine || !strategy) {
+      toast.error(`The ${kit.name} does not probe a height map.`)
+      return
+    }
+    const reason =
+      strategyUnsupported(strategy, machine) ??
+      strategyBlocked(strategy, plate, machine)
+    if (reason) {
+      toast.error(reason)
+      return
+    }
+    const tool = defaultProbe(strategy, plate, workspace.state.tools, machine)
+    if (!tool) {
+      toast.error("The tool library has no probe for a height map.")
+      return
+    }
+    const added = probingOperation(plate, tool, strategy, machine)
+    const add: WorkspaceCommand = {
+      type: "operation.add",
+      plateId,
+      operation: added.operation,
+      preferredTools: added.preferredTools,
+      index: heightMapIndex(plate),
+    }
+    const result = workspace.dispatch(
+      added.assignedTools
+        ? {
+            type: "batch",
+            commands: [
+              add,
+              {
+                type: "operation.tools",
+                plateId,
+                operationId: added.operation.id,
+                tools: added.assignedTools,
+              },
+            ],
+          }
+        : add
+    )
+    if (!result.ok) {
+      toast.error(result.error)
+      return
+    }
+    selection.selectOperation(plateId, added.operation.id)
+  }
+}
+
 /** Carries out the fix a diagnostic offers, other than reading anchors (`useReadAnchorsFix`). */
 export function useQuickFix() {
   const selection = usePrepareSelection()
   const resolveRule = useResolveRule()
+  const pcbSide = usePcbSide()
+  const addHeightMap = useAddHeightMap()
   return (plate: Plate, fix: QuickFix) => {
     switch (fix.kind) {
       case "assign-tool":
@@ -128,6 +232,12 @@ export function useQuickFix() {
         return
       case "resolve-rule":
         resolveRule(plate.id, fix)
+        return
+      case "pcb-side":
+        pcbSide(plate.id, fix)
+        return
+      case "add-height-map":
+        addHeightMap(plate.id)
     }
   }
 }

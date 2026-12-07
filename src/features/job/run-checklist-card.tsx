@@ -28,6 +28,7 @@ import {
 import { ProblemText } from "@/components/workspace/problem-text"
 import { useWorkspaceStore } from "@/app/workspace/workspace-context"
 import { checkPlateDesignRules } from "@/features/design-rules/design-rule-check"
+import { useQuickFix } from "@/features/prepare/quick-fix"
 import { openDialog } from "@/features/shell/dialogs"
 import type { MachineAction } from "./job-hooks"
 import type {
@@ -87,6 +88,30 @@ function ShowDesignRules({
   )
 }
 
+/** Makes a change to the plate a diagnostic offers, which Prepare then shows. */
+function QuickFixAction({
+  fix,
+}: {
+  fix: Extract<RunFix, { kind: "quick-fix" }>
+}) {
+  const workspace = useWorkspaceStore()
+  const quickFix = useQuickFix()
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        const plate = workspace.state.plates.find(
+          ({ id }) => id === fix.plateId
+        )
+        if (plate) quickFix(plate, fix.fix)
+      }}
+    >
+      {fix.label}
+    </Button>
+  )
+}
+
 /** A fix links to where it is made; a machine action runs right here. */
 function RunFixAction({
   fix,
@@ -127,6 +152,8 @@ function RunFixAction({
       )
     case "design-rules":
       return <ShowDesignRules fix={fix} />
+    case "quick-fix":
+      return <QuickFixAction fix={fix} />
     case "height-map":
       return (
         <Button

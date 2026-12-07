@@ -15,8 +15,8 @@ The design rules are the rules a project sets: the move rules and the program ru
 | Max cut depth                 | `max-cut-depth`                 | A cut reaching further below the stock top than the limit, in total (not per pass)                   | 3 mm, warning        |
 | Max depth under the stock     | `max-depth-under-stock`         | A cut reaching further below the stock bottom than the limit, into what the stock lies on            | 0.3 mm, warning      |
 | Spindle stopped while cutting | `spindle-stopped-while-cutting` | A cutting move while the spindle is stopped (`M5`, or no `M3`/`M4` yet), or turns without a speed    | warning              |
-| Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning        |
-| Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                   | error          |
+| Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning              |
+| Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                  | error                |
 
 Limits are from 1 to 100,000 mm/min for feeds and from 0 to 1,000 mm for depths. Feeds are the feeds the moves run at, `M220` overrides included.
 
@@ -45,6 +45,18 @@ Program rules find what the plate's machine would not run as written in each ope
 `M498.2` zeroes the tool number, the tool lengths and the G54 offsets the Z1 saves, so the work zero and the tool reference that probing set are lost. The firmware commands are the Z1's own commands that delete or rename files on its storage (`rm`, `mv`), change or reload the settings it stores or its factory settings (`config-set`, `config-load`, `fset`), start firmware update mode (`dfu`) or play a file outside Run (`play`).
 
 Hovering a rule's name in the settings says why.
+
+## PCB checks
+
+PCB operations ([PCB](pcb.md)) are also checked outside the project's rules, as diagnostics in the operation inspector and the Run checklist, each with a quick fix. `pcb/same-side` is an error, which keeps Run from starting; the others are warnings. The two side checks concern the board as a whole, so **Check design rules** lists them too, `pcb/same-side` with **Align**:
+
+| Check                                                                                                                            | Id                     | Where                                      | Quick fix                                                                     |
+| -------------------------------------------------------------------------------------------------------------------------------- | ---------------------- | ------------------------------------------ | ----------------------------------------------------------------------------- |
+| A file's coordinates show it was not plotted from the board's bottom-left corner, or not from the same origin as the outline     | `pcb/plot-origin`      | Prepare, Run checklist                     | Edit                                                                          |
+| The board's cuts reach beyond the stock                                                                                          | `pcb/outside-stock`    | Prepare, Run checklist                     | Edit                                                                          |
+| A drill file or the outline machines from another side, or an operation mirrors about another X, than the plate's copper (error) | `pcb/same-side`        | Prepare, Check design rules, Run checklist | Align (a drill or outline, or the flip axis on the same side); otherwise Edit |
+| A layer of the other side than the plate's copper, such as a front silkscreen with back copper, is not suppressed                | `pcb/other-side-layer` | Prepare, Check design rules, Run checklist | Edit                                                                          |
+| Copper isolation without a height map: the plate probes none and the connected machine applies none                              | `pcb/height-map`       | Run checklist (connected)                  | Add height map                                                                |
 
 ## What is measured
 
