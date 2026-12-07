@@ -209,18 +209,25 @@ const probesGrid = (plate: Plate) =>
     ({ source }) => source.kind === "probing" && source.task === "grid"
   )
 
+/**
+ * Below this, mm from lowest to highest, a height map shifts no cut: the empty map the Z1 keeps
+ * reporting after M370 or a restart, or a perfectly flat one.
+ */
+const FLAT_MAP = 0.001
+
 const earlierHeightMap: StageRule<"run"> = {
   id: "grid/earlier-map",
   stage: "run",
   label: "No height map from earlier probing",
   description:
-    "The machine applies the height map it probed last until it is cleared, another replaces it or it restarts. A plate that probes none cuts along that map, with work Z set against it.",
+    "The machine applies the height map it probed last until it is cleared, another replaces it or it restarts. A plate that probes none cuts along that map, with work Z set against it. A map under 0.001 mm from lowest to highest shifts nothing and passes.",
   severity: "warning",
   configurable: false,
   test: ({ plate, operation, machine }) =>
     !plate ||
     operation !== null ||
     machine.compensation === null ||
+    Math.abs(machine.compensation) < FLAT_MAP ||
     probesGrid(plate),
   explain: ({ first }) => ({
     problem: `The machine still applies a height map from earlier probing (${formatMillimetres(Number((first.machine.compensation ?? 0).toFixed(3)))} mm from lowest to highest), and this plate probes none, so its cuts follow that map. Keep it only for the same stock where it was probed; otherwise clear it and set work Z again.`,
