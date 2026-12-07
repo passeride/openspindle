@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState } from "react"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { FileUp } from "lucide-react"
+import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FieldDescription } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
@@ -31,7 +32,44 @@ import {
   dataBytes,
   newData,
   operationName,
+  readData,
 } from "@/domain/pcb/operation-data"
+import type { PCBOperationData } from "@/domain/pcb/operation-data"
+import { importDefaults } from "@/domain/pcb/import-defaults"
+import type { Plate } from "@/domain/plate/plate"
+
+/** A file an import leaves out, and why. */
+type Skipped = { readonly name: string; readonly reason: string }
+
+/** What a Gerber's X2 file function names it: "Legend,Bot" for a back silkscreen. */
+const fileFunction = (content: string) =>
+  /%TF\.FileFunction,([^*%]*)/i.exec(content)?.[1] ?? "another layer"
+
+/** The PCB files a plate already has, whose sides and flip axis an import keeps to. */
+const plateFiles = (plate: Plate | null | undefined): PCBOperationData[] =>
+  (plate?.operations ?? []).flatMap(({ source }) => {
+    const data = source.kind === "pcb" ? readData(source.data) : null
+    return data ? [data] : []
+  })
+
+/** "Not imported: board.gbrjob (not a Gerber or drill file)." */
+const skippedText = (skipped: readonly Skipped[]) =>
+  `Not imported: ${skipped.map(({ name, reason }) => `${name} (${reason})`).join("; ")}.`
+
+/**
+ * Says which files an import left out and which operations it suppressed, and why: an import
+ * never drops a file silently.
+ */
+function reportImport(
+  skipped: readonly Skipped[],
+  suppressed: readonly Skipped[]
+) {
+  if (suppressed.length)
+    toast.warning(
+      `Suppressed ${suppressed.map(({ name, reason }) => `${name}: ${reason}`).join(" ")}`
+    )
+  if (skipped.length) toast.warning(skippedText(skipped))
+}
 
 /** Import at most 50 PCB files in one selection. */
 const MAX_FILES = 50
@@ -94,19 +132,38 @@ export function ImporterView({
             "The project changed before this import started. Import the files again."
           )
         const target = targetPlate(plate, context(), true)
-        const operations: Operation[] = []
+        const read: PCBOperationData[] = []
+        const skipped: Skipped[] = []
         for (const file of files) {
-          // Only Gerber and drill files; anything else dropped with them is ignored.
-          if (!hasAcceptedExtension(file.name)) continue
+          // Only Gerber and drill files; anything else dropped with them is left out, and said.
+          if (!hasAcceptedExtension(file.name)) {
+            skipped.push({
+              name: file.name,
+              reason: "not a Gerber or drill file",
+            })
+            continue
+          }
           if (file.size > LIMITS.inputFile)
             throw new Error(`${file.name} exceeds the 8 MiB source limit.`)
           const content = await file.text()
           if (!isActive()) return
           const matches = matchInputs({ name: file.name, content })
           // Known non-machining Gerber layers should not create empty operations.
-          if (!matches.length && /TF\.FileFunction,/i.test(content)) continue
+          if (!matches.length && /TF\.FileFunction,/i.test(content)) {
+            skipped.push({
+              name: file.name,
+              reason: `${fileFunction(content)}: no PCB operation makes this layer`,
+            })
+            continue
+          }
           // Any text file can end in .txt: only Excellon's M48 header makes it a drill file.
-          if (!matches.length && /\.txt$/i.test(file.name)) continue
+          if (!matches.length && /\.txt$/i.test(file.name)) {
+            skipped.push({
+              name: file.name,
+              reason: "not an Excellon drill file",
+            })
+            continue
+          }
           // Ambiguous and undetected files keep an empty role for the editor to set.
           const role = matches.length === 1 ? matches[0] : ""
           const data = newData(
@@ -117,17 +174,31 @@ export function ImporterView({
             throw new Error(
               `${file.name} is too large to keep in an operation.`
             )
-          operations.push(
-            createOperation(operationName(data), {
-              kind: "pcb",
-              data,
-              nc: null,
-            })
-          )
+          read.push(data)
         }
+        // Sides, flip axis and tools for the board as a whole, with the plate's files.
+        const suppressed: Skipped[] = []
+        const operations = importDefaults(
+          read,
+          plateFiles(target),
+          workspace.state.tools,
+          target.setup.stock?.material
+        ).map(({ data, suppressed: reason }): Operation => {
+          const operation = createOperation(operationName(data), {
+            kind: "pcb",
+            data,
+            nc: null,
+          })
+          if (!reason) return operation
+          suppressed.push({ name: data.file.name, reason })
+          return { ...operation, suppressed: true }
+        })
         if (!operations.length)
           throw new Error(
-            "No supported PCB files found. Choose copper, solder mask, outline or drill files."
+            [
+              "No supported PCB files found. Choose copper, solder mask, outline or drill files.",
+              skipped.length ? skippedText(skipped) : "",
+            ].join(" ")
           )
         if (operations.length > MAX_FILES)
           throw new Error(`Import at most ${MAX_FILES} PCB files at once.`)
@@ -152,6 +223,7 @@ export function ImporterView({
         const result = workspace.dispatch({ type: "batch", commands })
         if (!result.ok) throw new Error(result.error)
         selection.selectOperation(target.id, operations[0].id)
+        reportImport(skipped, suppressed)
         onClose()
       } catch (problem) {
         if (!isActive()) return
@@ -202,9 +274,10 @@ export function ImporterView({
         <FileUp />
         <span>Drop Gerber and drill files here</span>
         <FieldDescription>
-          Each file creates its own operation on this plate. File types are
-          detected automatically; unrelated files are ignored. Select an
-          operation to choose its tool and settings.
+          Each file creates its own operation on this plate, with a tool from
+          the library for what it cuts. File types are detected automatically;
+          files that make no operation are listed. Select an operation to check
+          its tool and settings.
         </FieldDescription>
         <Input
           ref={input}
