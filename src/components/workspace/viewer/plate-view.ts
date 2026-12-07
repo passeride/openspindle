@@ -1,10 +1,10 @@
-import { surfaceDepth } from "./surface-depth"
+import { liftTowardEye, surfaceDepth } from "./surface-depth"
 import { referenceObjects } from "./reference-model"
 import { materialFinish } from "./material-finish"
 import { DEFAULT_VIEWER_LAYERS } from "./viewer-input"
 import * as THREE from "three"
 import { billboarding } from "three/tsl"
-import { MeshBasicNodeMaterial } from "three/webgpu"
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from "three/webgpu"
 import type { RemovalGrid } from "@/domain/tools/material-removal"
 import { RemovalStockGeometry } from "./removal-stock"
 import { removalSurfaces } from "./removal-surface"
@@ -341,6 +341,9 @@ function selectionOutline(color: THREE.Color, { bounds }: MachineBed) {
  */
 const PCB_LAMINATE = "#cfc68f"
 
+/** How far the stock's edges are drawn towards the eye, mm: too little to see them move. */
+const STOCK_EDGE_LIFT = 0.05
+
 /** How a stock's face is drawn: its colour and finish. */
 type StockFace = SurfaceFinish & { readonly color: THREE.Color }
 
@@ -454,14 +457,22 @@ function stockObjects(
   ])
   block.renderOrder = 1
   block.position.set(...boundsCenter(bounds))
+  // The bottom edges lie on the fixture under the stock, which would show them as dashes, so the
+  // edges are lifted. They draw after the faces and, as the faces do, write no depth: drawn
+  // first, their depth would cut into the top face along its edge.
   const edges = new THREE.LineSegments(
     stockEdges(geometry, top.color, body.color),
-    new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.8,
-    })
+    liftTowardEye(
+      new LineBasicNodeMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+      }),
+      STOCK_EDGE_LIFT
+    )
   )
+  edges.renderOrder = 2
   edges.position.copy(block.position)
   return [block, edges]
 }
