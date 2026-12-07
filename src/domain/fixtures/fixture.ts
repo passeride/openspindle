@@ -33,6 +33,12 @@ export abstract class Fixture {
   /** Whether new plates have it. */
   readonly defaultEnabled: boolean = false
   /**
+   * How it holds the stock down itself: "vacuum" for a vacuum bed, whose suction the machine's
+   * program holds on (`FixtureKit.vacuumHoldDown`) from before the first cut to the end of the
+   * plate. Plates find it by the model, like its points. Null: it holds nothing itself.
+   */
+  readonly holdDown: "vacuum" | null = null
+  /**
    * How shiny its model is drawn, in the colour its definition gives: plates find it by the
    * model, like its points. Null: as fixtures of its kind are drawn.
    */

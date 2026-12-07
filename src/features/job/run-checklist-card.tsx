@@ -38,6 +38,7 @@ import type {
   RunIssue,
 } from "./run-checklist"
 import { MachineActionButton, StageCard } from "./stage-card"
+import { confirmedHoldDown } from "./hold-down-state"
 
 const STATUS: Record<RunCheckStatus, { icon: LucideIcon; label: string }> = {
   pass: { icon: CircleCheck, label: "Passes" },
@@ -61,6 +62,8 @@ const CHECK_HELP: Record<string, string> = {
     "Work zero and stored anchors must agree with the connected machine. Confirm actual stock position, work Z and workholding separately.",
   transfer:
     "The machine must support how this program is transferred and split at tool changes.",
+  "vacuum-bed":
+    "A vacuum bed holds the stock by suction through the machine's vacuum hoses. The machine reports only its vacuum port: the vacuum's own switch can keep the vacuum running, or stop it, whatever the port reads.",
   machine:
     "The reported machine state must permit Run. Clear the reported cause before trying again; a ready state does not confirm cutter clearance.",
 }
@@ -127,6 +130,16 @@ function RunFixAction({
       )
     case "design-rules":
       return <ShowDesignRules fix={fix} />
+    case "confirm-hold-down":
+      return (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => confirmedHoldDown.set(() => fix.plateId)}
+        >
+          {fix.label}
+        </Button>
+      )
     case "height-map":
       return (
         <Button

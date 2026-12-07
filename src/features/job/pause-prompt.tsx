@@ -1,6 +1,7 @@
 import { JobProgressDetails } from "./job-details"
 import type { JobViewOf } from "./job-view"
 import { StageCard } from "./stage-card"
+import { HoldDownReminder } from "./vacuum-hold-down"
 
 type PauseView = JobViewOf<
   "paused-before-operation" | "paused-program" | "held"
@@ -42,6 +43,7 @@ export function PausePrompt({ view }: { view: PauseView }) {
   const { title, description } = pauseText(view)
   return (
     <StageCard title={title} description={description}>
+      <HoldDownReminder />
       <JobProgressDetails job={view.job} subject={view.session} />
     </StageCard>
   )

@@ -148,3 +148,13 @@ export function definitionFinish(definition: FixtureDefinition): SurfaceFinish {
 
 /** How a fixture of a metal kind is drawn without a finish or material of its own. */
 const FIXTURE_METAL: SurfaceFinish = { metalness: 0.5, roughness: 0.55 }
+
+/**
+ * How a fixture model holds the stock down itself (`Fixture.holdDown`): as the fixture whose
+ * bundled model it draws does; null for other models.
+ */
+export function fixtureModelHoldDown(model: FixtureModel) {
+  const fixture =
+    model.source.kind === "bundled" ? BY_MODEL.get(model.source.url) : null
+  return fixture?.holdDown ?? null
+}

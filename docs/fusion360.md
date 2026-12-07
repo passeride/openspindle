@@ -54,7 +54,7 @@ Fusion gives a post neither the part position's distances nor the setup's fixtur
 Its other properties set what the Z1 switches as it machines:
 
 - **Air coolant**: an operation's air coolant runs the spindle fan (`M811 S<power>`, then `M812`), at **Spindle fan power for air coolant**, or nothing. The Z1 has no other coolant, so a post warns when a tool asks for flood or mist.
-- **Vacuum**: the vacuum on the extend-out port (`M851 S<power>`, then `M852`) runs while the spindle runs, for operations whose coolant is **Suction**, or never, at **Vacuum power**.
+- **Vacuum**: the vacuum on the extend-out port (`M851 S<power>`, then `M852`) runs while the spindle runs, for operations whose coolant is **Suction**, or never, at **Vacuum power**. On a plate on a vacuum bed the program holds the vacuum itself, and an operation's `M852` is an error ([design-rules.md](design-rules.md#vacuum-bed-hold-down)): post it with the vacuum set to never.
 
 ## Post compatibility
 

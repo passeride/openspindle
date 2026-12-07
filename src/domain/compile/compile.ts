@@ -10,6 +10,7 @@ import type { ResolveContext, ResolvedNc } from "../operations/kinds"
 import { OPERATION_LIMITS } from "../operations/operation"
 import type { Operation } from "../operations/operation"
 import { activePlate } from "../plate/active"
+import { holdDownEnd, holdDownStart, plateHoldDown } from "../plate/hold-down"
 import type { Plate } from "../plate/plate"
 import { workOriginNc } from "../plate/work-origin"
 import { plural } from "../primitives"
@@ -119,6 +120,7 @@ function compose(
   resolved: readonly Resolved[],
   diagnostics: Diagnostic[],
   preamble: readonly string[],
+  ending: readonly string[],
   kit: FixtureKit
 ) {
   const output: string[] = [...preamble]
@@ -169,8 +171,9 @@ function compose(
       bodyStartLine,
     })
   }
-  // The program ends as every operation starts, so no job ends with the tool in the cut.
-  if (resolved.length) output.push(...boundary(kit), "M2")
+  // The program ends as every operation starts, so no job ends with the tool in the cut; a
+  // vacuum bed is released only after that, where the plate releases it at the end.
+  if (resolved.length) output.push(...boundary(kit), ...ending, "M2")
   return { text: output.join("\n"), spans, stopLines, reviewLines }
 }
 
@@ -288,8 +291,13 @@ function compileUncached(plate: Plate, tools: readonly Tool[]): CompiledPlate {
   }
   const lone =
     resolved.length === 1 && plate.operations.length === 1 ? resolved[0] : null
+  // A vacuum bed's suction goes on before anything moves, and stays on to the program's end.
+  const holdDown = plateHoldDown(plate.setup)
   // A work origin kept relative to an anchor sets the machine's work X/Y before everything.
-  const preamble = lone?.nc.standalone ? [] : workOriginNc(plate.setup, kit)
+  const preamble = [
+    ...holdDownStart(holdDown),
+    ...(lone?.nc.standalone ? [] : workOriginNc(plate.setup, kit)),
+  ]
   let mode: CompiledPlate["mode"] = "compose"
   let text: string
   let spans: OperationSpan[]
@@ -322,7 +330,13 @@ function compileUncached(plate: Plate, tools: readonly Tool[]): CompiledPlate {
       lone.nc.reviewLines.map((line) => [line, lone.operation.id])
     )
   } else {
-    const composed = compose(resolved, diagnostics, preamble, kit)
+    const composed = compose(
+      resolved,
+      diagnostics,
+      preamble,
+      holdDownEnd(holdDown),
+      kit
+    )
     text = composed.text
     spans = composed.spans
     stopLines = composed.stopLines

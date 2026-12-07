@@ -1,5 +1,6 @@
 import { useMemo } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import { useSelector } from "@tanstack/react-store"
 import { toast } from "sonner"
 import { limitsFor, planFor } from "@/app/job/plan-store"
 import {
@@ -14,6 +15,7 @@ import {
 import { compilePlate } from "@/domain/compile/compile"
 import type { CompiledPlate } from "@/domain/compile/compile"
 import { kitForPlate } from "@/domain/fixtures/catalog"
+import { holdDownAssists, plateHoldDown } from "@/domain/plate/hold-down"
 import { plateLabel } from "@/domain/plate/plate"
 import type { Plate } from "@/domain/plate/plate"
 import { rulesOf } from "@/domain/rules/rules"
@@ -47,6 +49,11 @@ import {
 import { createJobSession, jobSessionStore } from "./job-session"
 import type { ProgramCheck } from "./program-check"
 import { evaluateRunChecklist } from "./run-checklist"
+import {
+  confirmedHoldDown,
+  lastRunOnVacuumBed,
+  recordHoldDownRun,
+} from "./hold-down-state"
 import type { RunChecklist } from "./run-checklist"
 import { openDialog } from "@/features/shell/dialogs"
 import { zJobIssue, zJobSignature } from "./z-probe-job"
@@ -67,6 +74,8 @@ export function useRunChecklist(
   const compensation = snapshot.telemetry?.compensation ?? null
   const originX = snapshot.telemetry?.workOrigin?.x ?? null
   const originY = snapshot.telemetry?.workOrigin?.y ?? null
+  const confirmed = useSelector(confirmedHoldDown)
+  const lastRuns = useSelector(lastRunOnVacuumBed)
   const runFailures = useMemo(
     () =>
       runRules(
@@ -89,6 +98,9 @@ export function useRunChecklist(
     designRules,
     snapshot,
     check,
+    holdDownConfirmed: !!plate && confirmed === plate.id,
+    lastRunOnVacuumBed:
+      connectedDeviceId !== null && lastRuns.get(connectedDeviceId) === true,
   })
 }
 
@@ -217,6 +229,10 @@ export function useRunJob() {
         device
       )
       jobSessionStore.actions.begin(session)
+      recordHoldDownRun(
+        device ? machineId(device) : null,
+        plateHoldDown(plate.setup) !== null
+      )
       run.mutate(
         {
           id: session.runId,
@@ -241,7 +257,8 @@ export function useRunJob() {
             configuration,
           }),
           source: compiled.program.source,
-          assists: plate.setup.assists,
+          // On a vacuum bed the program switches, no assist may switch the vacuum off.
+          assists: holdDownAssists(plate.setup),
           ...(keptTool !== null && { keepTool: true }),
         },
         { onError: report }

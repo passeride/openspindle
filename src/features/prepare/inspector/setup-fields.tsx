@@ -12,7 +12,13 @@ import { OptionSelect } from "@/components/option-select"
 import { Hint } from "@/components/workspace/hint"
 import { ASSIST_KEYS, ASSIST_LABELS } from "@/machine/contract"
 import type { AssistMode } from "@/machine/contract"
-import type { PlateSetup } from "@/domain/plate/plate"
+import {
+  DEFAULT_HOLD_DOWN,
+  HOLD_DOWN_RELEASE_LABELS,
+  HOLD_DOWN_SOURCE_LABELS,
+  plateHoldDown,
+} from "@/domain/plate/hold-down"
+import type { PlateHoldDown, PlateSetup } from "@/domain/plate/plate"
 import { COORDINATE_LIMIT } from "@/domain/primitives"
 import type { Point3 } from "@/domain/primitives"
 import type { MachineAction } from "@/features/job/job-hooks"
@@ -232,6 +238,69 @@ export function AssistFields({ setup, disabled, onChange }: SetupFieldsProps) {
           Bed clean moves XY at the program’s final Z.
         </FieldDescription>
       )}
+    </FieldSet>
+  )
+}
+
+const HOLD_DOWN_HINT =
+  "The vacuum bed's suction, on the machine's vacuum port with the hoses on the back of the machine reversed. On the machine port, the program switches it on before the first cut and keeps it on through tool changes, probing and pauses to the end of the plate. The machine reports only its port: the vacuum's own switch can keep it running, or stop it, either way."
+
+const SOURCE_OPTIONS = (
+  Object.keys(HOLD_DOWN_SOURCE_LABELS) as PlateHoldDown["source"][]
+).map((value) => ({ value, label: HOLD_DOWN_SOURCE_LABELS[value] }))
+
+const RELEASE_OPTIONS = (
+  Object.keys(HOLD_DOWN_RELEASE_LABELS) as PlateHoldDown["release"][]
+).map((value) => ({ value, label: HOLD_DOWN_RELEASE_LABELS[value] }))
+
+/** How a vacuum bed holds the plate's stock: what switches the vacuum, and when it goes off. */
+export function HoldDownFields({
+  setup,
+  disabled,
+  onChange,
+}: SetupFieldsProps) {
+  const id = useId()
+  const holdDown = plateHoldDown(setup)
+  if (!holdDown) return null
+  const settings = setup.holdDown ?? DEFAULT_HOLD_DOWN
+  const change = (patch: Partial<PlateHoldDown>) =>
+    onChange({ holdDown: { ...settings, ...patch } })
+  return (
+    <FieldSet aria-label="Vacuum bed">
+      <FieldLegend>
+        <Hint text={HOLD_DOWN_HINT}>Vacuum bed</Hint>
+      </FieldLegend>
+      <FieldGroup className="gap-3">
+        <Field data-disabled={disabled}>
+          <FieldLabel htmlFor={`${id}-source`}>Vacuum source</FieldLabel>
+          <OptionSelect
+            id={`${id}-source`}
+            className="w-full min-w-0"
+            options={SOURCE_OPTIONS}
+            value={settings.source}
+            disabled={disabled}
+            onValueChange={(source) => change({ source })}
+          />
+        </Field>
+        {settings.source === "port" && (
+          <Field data-disabled={disabled}>
+            <FieldLabel htmlFor={`${id}-release`}>Release vacuum</FieldLabel>
+            <OptionSelect
+              id={`${id}-release`}
+              className="w-full min-w-0"
+              options={RELEASE_OPTIONS}
+              value={settings.release}
+              disabled={disabled}
+              onValueChange={(release) => change({ release })}
+            />
+          </Field>
+        )}
+      </FieldGroup>
+      <FieldDescription>
+        {settings.source === "port"
+          ? "Dust extraction is off while the hoses are reversed."
+          : "Switch the vacuum on before Run and off once the parts are lifted. Dust extraction is off while the hoses are reversed."}
+      </FieldDescription>
     </FieldSet>
   )
 }

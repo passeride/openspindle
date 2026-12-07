@@ -2,6 +2,7 @@ import { Fan, Gauge, RotateCw, Thermometer, Wind } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import type { Telemetry } from "@/machine/contract"
 import { numberText } from "@/features/device/device-format"
+import { VacuumQuickToggle } from "./vacuum-hold-down"
 
 /** An output's power while it is on, Off while it is off, a dash while unknown. */
 function outputText(on: boolean | null, power: number | null) {
@@ -13,7 +14,7 @@ function outputText(on: boolean | null, power: number | null) {
 /**
  * The spindle's temperature and speed, the vacuum, the spindle air and the feed rate the machine
  * reports, each by its icon, over the 3D view above the work origin; a row names its reading and
- * unit on hover.
+ * unit on hover. Below them, the vacuum port's switch.
  */
 export function MachineStatusCard({
   telemetry,
@@ -63,6 +64,7 @@ export function MachineStatusCard({
             <dd>{numberText(telemetry.feed)}</dd>
           </div>
         </dl>
+        <VacuumQuickToggle on={telemetry.vacuumOn} />
       </CardContent>
     </Card>
   )

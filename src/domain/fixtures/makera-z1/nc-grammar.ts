@@ -52,6 +52,60 @@ export function z1VacuumSwitch(
   return null
 }
 
+/** Vacuum mode (M331): the extend-out port follows the spindle, so M5 switches it off. */
+const VACUUM_MODE_ON = 331
+/** Ends vacuum mode (M332), switching the extend-out port off if the spindle runs. */
+const VACUUM_MODE_OFF = 332
+/** Auto bed cleaning on (M331.2): the bed sweep runs when the program completes. */
+const AUTO_BED_CLEAN_ON = 331.2
+/** The bed-cleaning sweep (M486.1), which switches the extend-out port on, then off. */
+const BED_CLEAN_SWEEP = 486.1
+
+/**
+ * What a block does to the extend-out port while it holds a vacuum bed's suction, as the
+ * firmware handles it (MakeraZ1Firmware b3a2e26): M851 switches it on (configZ1.default:176);
+ * M852 switches it off (177); M331 makes it follow the spindle, so the next M5, and the M5 that
+ * M2, M30 and an abort issue, switch it off (SpindleControl.cpp:125-137, GcodeDispatch.cpp:254-
+ * 265, Player.cpp:578-585); M332 switches it off while the spindle runs (SimpleShell.cpp:265-
+ * 287); the bed sweep, M486.1 or auto bed cleaning (M331.2) once the program completes, switches
+ * it off at its end (ATCHandler.cpp:1391-1451, 3196-3205). Null for a block that does none of
+ * these: M5 and M6 leave the port alone outside vacuum mode, as does a pause.
+ */
+export function z1HoldDownSwitch(
+  words: readonly Pick<NcWord, "letter" | "value">[]
+): { readonly holds: boolean; readonly why: string } | null {
+  for (const word of words) {
+    if (word.letter !== "M") continue
+    switch (word.value) {
+      case EXTEND_OUT_ON:
+        return { holds: true, why: "M851 switches the vacuum port on" }
+      case EXTEND_OUT_OFF:
+        return { holds: false, why: "M852 switches the vacuum port off" }
+      case VACUUM_MODE_ON:
+        return {
+          holds: false,
+          why: "M331 makes the vacuum port follow the spindle, so the next spindle stop switches it off",
+        }
+      case VACUUM_MODE_OFF:
+        return {
+          holds: false,
+          why: "M332 switches the vacuum port off while the spindle runs",
+        }
+      case AUTO_BED_CLEAN_ON:
+        return {
+          holds: false,
+          why: "M331.2 sweeps the bed after the program, switching the vacuum port off",
+        }
+      case BED_CLEAN_SWEEP:
+        return {
+          holds: false,
+          why: "M486.1 sweeps the bed and switches the vacuum port off after it",
+        }
+    }
+  }
+  return null
+}
+
 /** G28, which parks the Z1 rather than homing it. */
 const PARK = 28
 

@@ -9,6 +9,7 @@ import { Z1_RULES } from "../fixtures/makera-z1/program-rules"
 import { PART_RULES } from "../operations/part-rules"
 import { PCB_RULES } from "../pcb/rules"
 import { Z1_PROBING_RULES } from "../fixtures/makera-z1/probing-rules"
+import { HOLD_DOWN_RULES } from "../plate/hold-down"
 import { PLATE_RUN_RULES } from "../plate/run-rules"
 import { WORK_ORIGIN_RULES } from "../plate/work-origin"
 import { PROBING_RUN_RULES } from "../probing/rules"
@@ -41,6 +42,7 @@ export const RULES: readonly AnyRule[] = [
   ...STOCK_DEPTH_RULES,
   ...PCB_RULES,
   ...PART_RULES,
+  ...HOLD_DOWN_RULES,
   ...MOVE_RULES,
   ...PROGRAM_RULES,
   ...Z1_DESIGN_RULES,

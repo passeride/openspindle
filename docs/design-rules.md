@@ -15,8 +15,8 @@ The design rules are the rules a project sets: the move rules and the program ru
 | Max cut depth                 | `max-cut-depth`                 | A cut reaching further below the stock top than the limit, in total (not per pass)                   | 3 mm, warning        |
 | Max depth under the stock     | `max-depth-under-stock`         | A cut reaching further below the stock bottom than the limit, into what the stock lies on            | 0.3 mm, warning      |
 | Spindle stopped while cutting | `spindle-stopped-while-cutting` | A cutting move while the spindle is stopped (`M5`, or no `M3`/`M4` yet), or turns without a speed    | warning              |
-| Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning        |
-| Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                   | error          |
+| Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning              |
+| Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                  | error                |
 
 Limits are from 1 to 100,000 mm/min for feeds and from 0 to 1,000 mm for depths. Feeds are the feeds the moves run at, `M220` overrides included.
 
@@ -45,6 +45,18 @@ Program rules find what the plate's machine would not run as written in each ope
 `M498.2` zeroes the tool number, the tool lengths and the G54 offsets the Z1 saves, so the work zero and the tool reference that probing set are lost. The firmware commands are the Z1's own commands that delete or rename files on its storage (`rm`, `mv`), change or reload the settings it stores or its factory settings (`config-set`, `config-load`, `fset`), start firmware update mode (`dfu`) or play a file outside Run (`play`).
 
 Hovering a rule's name in the settings says why.
+
+## Vacuum bed hold-down
+
+A plate on a vacuum bed whose vacuum the machine's port switches ([models.md](models.md#vacuum-bed)) keeps its vacuum on from the program's start to its end. These checks are not settings of the project: they are reported with the plate's other problems, in Prepare and under **Plate compiles** before Run, where an error blocks Run.
+
+| Check                      | Id                          | What breaks it                                                                                                                                                     | Severity |
+| -------------------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- |
+| Assists keep the vacuum on | `hold-down/assists`         | The plate's **Vacuum** assist On (the vacuum follows the spindle, so a spindle stop releases the stock) or **Bed cleaning** On (its sweep switches the vacuum off) | error    |
+| Vacuum held to the end     | `hold-down/releases`        | An operation's NC switches the vacuum off or sets it to switch off: on the Z1 `M852`, `M331`, `M332`, `M331.2` or `M486.1`                                         | error    |
+| Cuts held by the vacuum    | `hold-down/cuts-unheld`     | A cutting move of an operation while the vacuum is not on                                                                                                          | error    |
+| Cut parts stay held        | `hold-down/released-at-end` | **Release vacuum: At end of job** with a last operation that cuts down to the stock's bottom                                                                       | warning  |
+| Vacuum port left alone     | `hold-down/port-switched`   | Switched by hand at the vacuum: an operation's NC switches the machine's vacuum port, which may switch the bed's suction with the hoses reversed                   | warning  |
 
 ## What is measured
 

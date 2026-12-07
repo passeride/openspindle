@@ -90,6 +90,30 @@ export type FacingKeepOut = {
   readonly margin: number
 }
 
+/**
+ * How a machine holds a vacuum bed's suction on from its program: the output its vacuum hose
+ * runs on, switched explicitly rather than following the spindle.
+ */
+export type VacuumHoldDownNc = {
+  /** The output's power range in percent, and what a plate holds at unless it sets another. */
+  readonly power: {
+    readonly min: number
+    readonly max: number
+    readonly default: number
+  }
+  /** The blocks that switch the output on at `power` percent, leaving any spindle-following mode first. */
+  readonly on: (power: number) => readonly string[]
+  /** The blocks that switch it off. */
+  readonly off: readonly string[]
+  /**
+   * What a block does to the held output: switches it on (holds), or off or into a mode that
+   * switches it off later (releases), with why in words; null for a block that does neither.
+   */
+  readonly read: (
+    words: readonly Pick<NcWord, "letter" | "value">[]
+  ) => { readonly holds: boolean; readonly why: string } | null
+}
+
 export abstract class FixtureKit {
   readonly probePositioning: {
     readonly clearance: number
@@ -139,6 +163,11 @@ export abstract class FixtureKit {
   }[] = []
   /** Built-in equipment which generated facing passes must avoid, independent of fixture visibility. */
   readonly facingKeepOuts: readonly FacingKeepOut[] = []
+  /**
+   * How its program holds a vacuum bed's suction on (a fixture's `holdDown`); null for a machine
+   * whose program cannot switch it.
+   */
+  readonly vacuumHoldDown: VacuumHoldDownNc | null = null
   /** Known spindle operating range; absent for a kit that supplies no verified limits. */
   readonly spindleRange: { readonly min: number; readonly max: number } | null =
     null

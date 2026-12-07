@@ -8,6 +8,7 @@ import {
   operationSubject,
 } from "@/domain/diagnostics"
 import type { Diagnostic, QuickFix, Severity } from "@/domain/diagnostics"
+import { plateHoldDown } from "@/domain/plate/hold-down"
 import type { Plate } from "@/domain/plate/plate"
 import { PLATE_CHAIN } from "@/domain/plate/run-rules"
 import { plural } from "@/domain/primitives"
@@ -30,6 +31,12 @@ export type RunFix =
   | { readonly kind: "read-anchors"; readonly label: string }
   /** Opens the height map the machine applies, with its work Z. */
   | { readonly kind: "height-map"; readonly label: string }
+  /** Confirms the vacuum bed is set up as the check lists, for this plate's next Run. */
+  | {
+      readonly kind: "confirm-hold-down"
+      readonly label: string
+      readonly plateId: string
+    }
   /** Checks the plate's design rules in Prepare, which shows what the check finds. */
   | {
       readonly kind: "design-rules"
@@ -73,12 +80,18 @@ export type RunContext = {
   readonly designRules: DesignRuleCheck | null
   readonly snapshot: MachineSnapshot
   readonly check: ProgramCheck
+  /** The user confirmed the plate's vacuum bed setup for this Run. */
+  readonly holdDownConfirmed: boolean
+  /** The last job this window ran on the connected device was on a vacuum bed. */
+  readonly lastRunOnVacuumBed: boolean
 }
 
 /** One row of the Run checklist: a named condition of Run, as it shows for the context. */
 export type RunCheckRow = {
   readonly id: string
   readonly label: string
+  /** Whether it is a condition of Run for the context; always without. */
+  readonly applies?: (context: RunContext) => boolean
   readonly show: (context: RunContext) => RunCheckResult
 }
 
@@ -333,6 +346,43 @@ export const machineReady: RunCheckRow = {
   },
 }
 
+/** The vacuum hoses on the back of the Z1 or any machine a vacuum bed's suction runs on. */
+const REVERSE_HOSES =
+  "Reverse the vacuum hoses on the back of the machine (bed suction, not extraction)."
+const NO_EXTRACTION =
+  "Dust extraction is off while the hoses are reversed — clear chips."
+
+/**
+ * A plate on a vacuum bed: the hoses reversed and the vacuum ready, which the user confirms
+ * for each Run. A plate on none, after a job on the vacuum bed: the hoses back for extraction.
+ */
+export const vacuumBedReady: RunCheckRow = {
+  id: "vacuum-bed",
+  label: "Vacuum bed ready",
+  applies: ({ plate, lastRunOnVacuumBed }) =>
+    !!plate && (lastRunOnVacuumBed || plateHoldDown(plate.setup) !== null),
+  show: ({ plate, holdDownConfirmed }) => {
+    const holdDown = plate && plateHoldDown(plate.setup)
+    if (!plate || !holdDown)
+      return {
+        ...pass(
+          "The last job on this device was on the vacuum bed: put the vacuum hoses on the back of the machine back for dust extraction."
+        ),
+        warning: true,
+      }
+    const vacuum = holdDown.nc
+      ? "Leave the vacuum's own switch on Auto (port control) or On — switching it off at the vacuum releases the board. The program switches the vacuum port on before the first cut and keeps it on to the end."
+      : "Switch the vacuum on at the vacuum and check it holds the board; leave it on until the parts are lifted."
+    const reason = `${REVERSE_HOSES} ${NO_EXTRACTION} ${vacuum}`
+    if (holdDownConfirmed) return pass(reason)
+    return fail(reason, {
+      kind: "confirm-hold-down",
+      label: holdDown.nc ? "Confirm" : "Vacuum on and holding the board",
+      plateId: plate.id,
+    })
+  },
+}
+
 /** In the order a user resolves them: machine access, the plate, then the machine itself. */
 export const RUN_CHECKLIST: readonly RunCheckRow[] = [
   deviceConnected,
@@ -341,6 +391,7 @@ export const RUN_CHECKLIST: readonly RunCheckRow[] = [
   operationsCurrent,
   designRulesMet,
   matchesMachine,
+  vacuumBedReady,
   programTransfers,
   machineReady,
 ]
@@ -363,11 +414,13 @@ export function evaluateRunChecklist(
   context: RunContext,
   rows: readonly RunCheckRow[] = RUN_CHECKLIST
 ): RunChecklist {
-  const checks = rows.map((row) => ({
-    id: row.id,
-    label: row.label,
-    result: row.show(context),
-  }))
+  const checks = rows
+    .filter((row) => row.applies?.(context) ?? true)
+    .map((row) => ({
+      id: row.id,
+      label: row.label,
+      result: row.show(context),
+    }))
   const blocked = checks.find((check) => check.result.status !== "pass")
   return {
     checks,

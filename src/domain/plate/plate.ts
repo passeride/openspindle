@@ -55,6 +55,17 @@ export const StockSourceSchema = z.enum([
 export type StockSource = z.infer<typeof StockSourceSchema>
 
 /**
+ * How a plate on a vacuum bed holds its stock (`plateHoldDown`): what switches the vacuum, the
+ * machine's port from the program or the user at the vacuum, and whether the program releases
+ * it at the end of the job or the user does once the parts are off.
+ */
+export const PlateHoldDownSchema = z.strictObject({
+  source: z.enum(["port", "hand"]),
+  release: z.enum(["confirm", "end"]),
+})
+export type PlateHoldDown = z.infer<typeof PlateHoldDownSchema>
+
+/**
  * Where and how a plate is machined. There is exactly one work origin and one assist
  * policy per plate; every operation machines from that origin.
  */
@@ -83,6 +94,8 @@ export const PlateSetupSchema = z
      */
     machineOrigin: z.boolean().optional(),
     assists: PlateAssistsSchema,
+    /** How a vacuum bed holds the stock; absent: the defaults (`DEFAULT_HOLD_DOWN`). */
+    holdDown: PlateHoldDownSchema.optional(),
     /** Run first opens the bounded surface guide; cutting needs a verified continuation. */
     probeBeforeRun: z.boolean().optional(),
     /**
