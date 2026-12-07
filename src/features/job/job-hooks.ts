@@ -36,6 +36,7 @@ import type { Tool } from "@/domain/tools/tool"
 import {
   machineKeys,
   useCachedConfiguration,
+  useContinueJob,
   useDismissJob,
   useMachineCommand,
   useMachineSnapshot,
@@ -114,14 +115,17 @@ export type JobActions = {
   readonly stop: MachineAction
   /** Clears a finished job from the machine and ends this window's Run session. */
   readonly dismiss: MachineAction
+  /** Plays the next part of a job a lost connection ended unverified with parts left. */
+  readonly continueJob: MachineAction
 }
 
 /** Every machine action of the Job tab, enabled by availability; failures become toasts. */
 export function useJobActions(): JobActions {
-  const { availability } = useMachineSnapshot()
+  const { availability, job } = useMachineSnapshot()
   const command = useMachineCommand()
   const stop = useStopMachine()
   const dismiss = useDismissJob()
+  const continueJob = useContinueJob()
   const execute = (
     type: "pause" | "resume" | "confirmToolChange"
   ): MachineAction => ({
@@ -148,6 +152,13 @@ export function useJobActions(): JobActions {
           },
           onError: report,
         }),
+    },
+    continueJob: {
+      reason: availabilityReason(availability.run),
+      pending: continueJob.isPending,
+      run: () => {
+        if (job) continueJob.mutate(job.id, { onError: report })
+      },
     },
   }
 }

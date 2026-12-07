@@ -75,11 +75,22 @@ function JobControls({
       )
     case "ended":
       return (
-        <MachineActionButton
-          action={actions.dismiss}
-          label="Dismiss"
-          icon={<X data-icon="inline-start" />}
-        />
+        <>
+          {view.job.continueWith !== null && (
+            <MachineActionButton
+              action={actions.continueJob}
+              label={`Continue with part ${view.job.continueWith + 1}`}
+              pendingLabel="Continuing…"
+              variant="default"
+              icon={<Play data-icon="inline-start" />}
+            />
+          )}
+          <MachineActionButton
+            action={actions.dismiss}
+            label="Dismiss"
+            icon={<X data-icon="inline-start" />}
+          />
+        </>
       )
   }
 }

@@ -35,6 +35,8 @@ export function createMachineHandlers(
       "machine.run": (request) => machine(() => gateway.run(request)),
       "machine.dismissJob": (expectedJobId) =>
         machine(() => gateway.dismissJob(expectedJobId)),
+      "machine.continueJob": (expectedJobId) =>
+        machine(() => gateway.continueJob(expectedJobId)),
       "machine.readAnchors": (_params, { signal }) =>
         machine(() => gateway.readAnchors(signal)),
       "machine.writeAnchors": (request) =>

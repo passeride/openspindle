@@ -181,6 +181,7 @@ Machine behaviour follows the source of [Makera's Z1 firmware](https://github.co
 - tool changes, including the bare `M6` and `M3` lines pcb2gcode writes
 - Stop ending in Alarm
 - programs sent in parts
+- the `progress` reply that finds a job's file again after a lost connection, going on with the next part of a program sent in parts after one, and connecting again on its own after a Wi-Fi drop
 
 Importing, previewing and saving projects never send anything to the machine. Machining Run lives on the Job tab; the Anchor 1 calibration guide offers explicit temporary tool-setter and bounded-contact runs with progress, tool-change prompts and Stop, without adding project plates. The Device tab explicitly saves firmware configuration and vacuum defaults; startup settings take effect after a separate restart. Work-light preferences can adjust brightness while idle and turn the light off after the configured inactivity period. Controls the machine's state does not allow are refused, and a command whose outcome is unknown is never retried. Stop does not replace the machine's emergency stop.
 

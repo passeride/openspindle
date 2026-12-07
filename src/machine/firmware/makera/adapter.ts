@@ -43,6 +43,7 @@ import { parseMakeraHeightMap } from "./height-map.ts"
 import { MakeraInterpreter } from "./interpreter.ts"
 import {
   parseDroppedLine,
+  parsePlayingFile,
   parseFileSize,
   parseHomedReport,
   parseSwitchReport,
@@ -133,6 +134,8 @@ const makeraJob: JobProtocol = {
   play: (path) => command(`play ${path}`),
   playedFileSize: parseFileSize,
   droppedLine: parseDroppedLine,
+  // Player.cpp prints the playing file's path in reply to `progress`, and changes nothing.
+  playing: { query: command("progress"), reply: parsePlayingFile },
   createCompletion: (program, bedClean, now) =>
     new MakeraCompletion(program, bedClean, now),
 }

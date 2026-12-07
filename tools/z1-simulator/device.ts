@@ -903,6 +903,24 @@ export class SimulatedZ1 {
         player.pausedAt = null
         this.lines("Playing file resumed")
         return
+      case "progress": {
+        // Player::progress_command: the file playing, paused or waiting too, and how far.
+        if (!player || player.doneAt !== null)
+          return this.lines("Not currently playing")
+        const percent = Math.round(
+          (player.played * 100) / Math.max(player.bytes, 1)
+        )
+        const seconds = Math.floor(
+          (Date.now() - player.startedAt - player.pausedMs) / 1000
+        )
+        const clock = [seconds / 3600, (seconds % 3600) / 60, seconds % 60]
+          .map((part) => String(Math.floor(part)).padStart(2, "0"))
+          .join(":")
+        this.lines(
+          `file: ${player.path}, ${percent} % complete, elapsed time: ${clock}`
+        )
+        return
+      }
       case "abort":
         if (!player) return this.lines("Not currently playing")
         this.abort("Aborted playing or paused file. ")
