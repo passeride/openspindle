@@ -145,10 +145,11 @@ export function useSaveProject() {
 export function useOpenProject() {
   const host = useHost()
   const workspace = useWorkspaceStore()
-  const apply = useApplyProject()
+  const queryClient = useQueryClient()
   return useMutation({
     mutationKey: [...WORKSPACE_MUTATION, "open-project"],
     scope: workspaceScope,
+    /** Resolves to the opened project when replacing the current one needs confirming first. */
     mutationFn: async ({
       file,
     }: {
@@ -164,18 +165,20 @@ export function useOpenProject() {
       const decoded = decodeProject(opened.contents)
       if (!decoded.ok) throw new Error(decoded.error)
       // Models are added to the library only once opening is confirmed (applyProject), not here.
-      return {
+      const candidate: ProjectCandidate = {
         ...decoded.value,
         notices: [],
         fileName: opened.fileName,
         destinationId: opened.destinationId,
       }
+      if (hasUnsavedChanges(workspace.state)) return candidate
+      // Nothing to confirm: it replaces the project within this mutation, which holds the
+      // workspace's scope. A separate one started from here would queue behind this one.
+      await applyProject(workspace, host.models, queryClient, candidate)
+      return null
     },
     onSuccess: (candidate) => {
-      if (!candidate) return
-      if (hasUnsavedChanges(workspace.state))
-        openDialog({ kind: "open-project", candidate })
-      else apply.mutate({ candidate, expected: workspace.state })
+      if (candidate) openDialog({ kind: "open-project", candidate })
     },
     onError: (error) => toast.error(error.message),
   })
