@@ -8,6 +8,7 @@ import { COORDINATE_LIMIT, fail, ok } from "../../primitives"
 import type { Result } from "../../primitives"
 import { PROBE_3D_TOOL, PROBE_TOOL } from "../../tools/tool-table"
 import { ORIGIN_ROUTINE } from "./3d-probe/blocks"
+import { LASER_MODE_OFF, LASER_MODE_ON, LASER_TOOL } from "./laser"
 import {
   FIRMWARE_ROUTINE,
   GRID,
@@ -97,6 +98,14 @@ export function readZ1Block(
   const gCodes = words.filter((word) => word.letter === "G")
   const mCodes = words.filter((word) => word.letter === "M")
   if (gCodes.some((word) => word.value === PARK)) return park(words)
+  if (
+    mCodes.some(
+      (word) =>
+        Math.trunc(word.value) === LASER_MODE_ON ||
+        Math.trunc(word.value) === LASER_MODE_OFF
+    )
+  )
+    return laserMode(words, mCodes, state)
   if (gCodes.some((word) => word.value === GRID))
     return probeGrid(words, gCodes, state)
   if (gCodes.some((word) => Math.trunc(word.value) === 38))
@@ -157,6 +166,47 @@ function waitForMoves(
   if (codes.length !== 1)
     return fail("M400 is supported only alone in its block.")
   return ok(clearance === "retracting" ? { clearance: "settled" } : {})
+}
+
+/**
+ * M321 and M322 alone in their blocks, in a laser operation: M321 from milling mode with the
+ * spindle stopped, in G21 G90, changes to the laser module (T8888) and enters laser mode; M322
+ * leaves it with the laser off. Their subcodes (M321.2, M322.2) skip the change and the offset,
+ * which a laser operation relies on, so they are refused.
+ */
+function laserMode(
+  words: readonly NcWord[],
+  mCodes: readonly NcWord[],
+  { policy, laserMode: on, spindleRunning, metric, absolute }: NcUnitState
+): Reading {
+  const codes = words.filter((word) => word.letter !== "N")
+  if (!policy.laser)
+    return fail(
+      `Laser mode (M${LASER_MODE_ON}, M${LASER_MODE_OFF}) is supported only in laser operations.`
+    )
+  if (codes.length !== 1 || mCodes.length !== 1)
+    return fail(
+      `M${LASER_MODE_ON} and M${LASER_MODE_OFF} are supported only alone in their blocks.`
+    )
+  const { value } = mCodes[0]
+  if (value === LASER_MODE_ON) {
+    if (on || spindleRunning || !metric || !absolute)
+      return fail(
+        `M${LASER_MODE_ON} enters laser mode only from milling mode, with the spindle stopped, in G21 G90.`
+      )
+    // Later coordinates must select their motion again, as after any tool change.
+    return ok({ laserMode: true, tool: LASER_TOOL, motion: null })
+  }
+  if (value === LASER_MODE_OFF) {
+    if (!on || spindleRunning)
+      return fail(
+        `M${LASER_MODE_OFF} leaves laser mode only after M5 has switched the laser off.`
+      )
+    return ok({ laserMode: false })
+  }
+  return fail(
+    `Only M${LASER_MODE_ON} and M${LASER_MODE_OFF} enter and leave laser mode in a laser operation.`
+  )
 }
 
 /** G28 parks only alone in its block, after the program's last move. */

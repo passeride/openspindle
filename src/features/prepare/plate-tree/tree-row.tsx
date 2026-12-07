@@ -22,6 +22,7 @@ import {
   LockOpen,
   Pause,
   PencilLine,
+  Pin,
   Plus,
   Spline,
   SquareDashed,
@@ -57,7 +58,13 @@ import { isProgramFileName } from "@/app/workspace/import-files"
 import type { WorkspaceStore } from "@/app/workspace/store"
 import type { SectionKind } from "@/domain/compile/sections"
 import { isBedKind, isLocked } from "@/domain/fixtures/definitions"
+import { dowelPinsId } from "@/domain/compile/dowel-keep-out"
 import type { Operation } from "@/domain/operations/operation"
+import {
+  METHOD_LABELS,
+  operationLabel,
+  operationMethod,
+} from "@/domain/operations/operation-label"
 import { isSuppressed } from "@/domain/plate/active"
 import { plateLabel } from "@/domain/plate/plate"
 import type { Plate } from "@/domain/plate/plate"
@@ -67,6 +74,7 @@ import type { WorkspaceCommand } from "@/domain/workspace/workspace"
 import { useFusionUpdate } from "@/features/fusion360/use-fusion-update"
 import { useOperationIcon } from "@/features/prepare/operation-icon"
 import { openDialog } from "@/features/shell/dialogs"
+import { RunOperationMenu, useRunOperation } from "../run-operation"
 import { lockToggleCopy, toggleLock } from "../arrange/use-arrange-events"
 import { FIXTURE_ICONS } from "../fixtures/fixture-icon"
 import { selectSections } from "../selection"
@@ -128,7 +136,7 @@ function RowFrame({
     <div
       {...props}
       className={cn(
-        "flex h-full items-center gap-1 rounded-md pr-1",
+        "group/row flex h-full items-center gap-1 rounded-md pr-1",
         INDENT[Math.min(row.depth, INDENT.length - 1)],
         className
       )}
@@ -217,6 +225,41 @@ function IconAction({
     >
       {children}
     </Button>
+  )
+}
+
+/** A small badge after an operation's name, so the name keeps the row's width. */
+const COMPACT_BADGE = "h-4 shrink-0 px-1 text-[0.625rem] font-normal"
+
+/** How an operation works the stock, as a small badge after its name; none for an NC program. */
+function MethodBadge({ operation }: { operation: Operation }) {
+  const method = operationMethod(operation)
+  if (!method) return null
+  return (
+    <Badge variant="outline" className={COMPACT_BADGE}>
+      {METHOD_LABELS[method]}
+    </Badge>
+  )
+}
+
+/** Shown while the row is hovered, holds focus, is selected or has a menu open. */
+const SHOWN_ACTIONS =
+  "group-hover/row:max-w-60 group-hover/row:opacity-100 group-focus-within/row:max-w-60 group-focus-within/row:opacity-100 group-aria-selected/row:max-w-60 group-aria-selected/row:opacity-100 group-data-popup-open/row:max-w-60 group-data-popup-open/row:opacity-100 has-data-popup-open:max-w-60 has-data-popup-open:opacity-100"
+
+/**
+ * A row's action buttons, collapsed until the row is hovered, focused or selected, so its name
+ * has the width. Collapsed, they stay in the tab order: focusing one shows them.
+ */
+function RowActions({ children }: { children: ReactNode }) {
+  return (
+    <span
+      className={cn(
+        "flex max-w-0 shrink-0 items-center gap-1 overflow-hidden opacity-0 transition-opacity",
+        SHOWN_ACTIONS
+      )}
+    >
+      {children}
+    </span>
   )
 }
 
@@ -384,12 +427,13 @@ function FixturesRow(
   const { node, row } = props
   const { plate } = node
   const hidden = useHiddenFixtures()
-  // Those the 3D view draws: fixtures with a model.
-  const ids = node.subRows.flatMap((sub) =>
-    sub.kind === "fixture" && sub.instance.definition.model
+  // Those the 3D view draws: fixtures with a model, and dowel pins.
+  const ids = node.subRows.flatMap((sub) => {
+    if (sub.kind === "dowel-pins") return [dowelPinsId(sub.operation.id)]
+    return sub.kind === "fixture" && sub.instance.definition.model
       ? [sub.instance.id]
       : []
-  )
+  })
   const hiddenCount = ids.filter((id) =>
     hidden.has(fixtureKey(plate.id, id))
   ).length
@@ -551,6 +595,52 @@ function FixtureRow(
   )
 }
 
+/**
+ * A Dowel holes operation's pins among the fixtures: hide them in the 3D view, or select their
+ * operation, which is where they are edited and removed.
+ */
+function DowelPinsRow(
+  props: RowProps & { node: Extract<TreeRow, { kind: "dowel-pins" }> }
+) {
+  const { node, row } = props
+  const { plate, operation } = node
+  const id = dowelPinsId(operation.id)
+  const hidden = useHiddenFixtures().has(fixtureKey(plate.id, id))
+  const toggleHidden = () => setFixturesHidden(plate.id, [id], !hidden)
+  const select = () => props.onSelectOperation(plate.id, operation.id)
+  const title = node.installed
+    ? "Dowel pins already installed: they stand from the plate's first operation. Edit them in their operation."
+    : `Dowel pins, installed after ${operationLabel(operation)}: the program stops there for them. Edit them in that operation.`
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger
+        className="data-popup-open:bg-sidebar-accent"
+        render={<RowFrame row={row} selected={false} />}
+      >
+        <span className="size-7 shrink-0" />
+        <IconAction
+          label={`${hidden ? "Show" : "Hide"} ${node.label} in the 3D view`}
+          onClick={toggleHidden}
+        >
+          {hidden ? <EyeOff /> : <Eye />}
+        </IconAction>
+        <RowButton active={false} title={title} onClick={select}>
+          <Pin />
+          <span className="truncate">{node.label}</span>
+        </RowButton>
+      </ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onClick={toggleHidden}>
+          {hidden ? "Show" : "Hide"}
+        </ContextMenuItem>
+        <ContextMenuItem onClick={select}>
+          Edit in its operation
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  )
+}
+
 /** The plate's operations: hide them all, or add one. */
 function OperationsRow(
   props: RowProps & { node: Extract<TreeRow, { kind: "operations" }> }
@@ -704,8 +794,8 @@ function UpdateItems({
 }
 
 /**
- * An operation's context menu: suppress it or include it again, update it from where it came
- * from, move it to another plate, or remove it.
+ * An operation's context menu: suppress it or include it again, run only it or it and those
+ * after it, update it from where it came from, move it to another plate, or remove it.
  */
 function OperationMenu({
   plate,
@@ -725,11 +815,15 @@ function OperationMenu({
   const plates = useWorkspace((state) => state.plates)
   const plateId = plate.id
   const suppressed = isSuppressed(operation)
+  const run = useRunOperation(plate, operation)
   return (
     <>
       <ContextMenuItem onClick={() => onSuppress(!suppressed)}>
         {suppressed ? "Unsuppress" : "Suppress"}
       </ContextMenuItem>
+      <ContextMenuItem onClick={run.runOnly}>{run.onlyLabel}</ContextMenuItem>
+      <ContextMenuItem onClick={run.runFrom}>{run.fromLabel}</ContextMenuItem>
+      <ContextMenuSeparator />
       <UpdateItems plate={plate} operation={operation} />
       <ContextMenuItem
         disabled={plate.operations.length >= 100}
@@ -843,7 +937,11 @@ function OperationRow(
         </IconAction>
         <RowButton
           active={active}
-          title={suppressed ? `${operation.name} (suppressed)` : operation.name}
+          title={
+            suppressed
+              ? `${operation.name} (suppressed: Run leaves it out)`
+              : operation.name
+          }
           onClick={() => props.onSelectOperation(plate.id, operation.id)}
           onDoubleClick={() => {
             if (operation.source.kind === "facing")
@@ -859,40 +957,63 @@ function OperationRow(
           }}
         >
           <Icon className={cn(suppressed && SUPPRESSED)} />
-          <span className={cn("truncate", suppressed && SUPPRESSED)}>
+          <span
+            className={cn(
+              "min-w-0 flex-1 truncate text-left",
+              suppressed && "text-muted-foreground"
+            )}
+          >
             {node.label}
           </span>
+          <MethodBadge operation={operation} />
+          {suppressed && (
+            <Badge
+              variant="outline"
+              className={cn(COMPACT_BADGE, "text-muted-foreground")}
+              title="Suppressed: Run leaves it out"
+            >
+              Off
+            </Badge>
+          )}
         </RowButton>
         <ErrorCount count={node.errors} />
-        <IconAction
-          label={`Move ${node.label} up`}
-          disabled={node.index === 0}
-          onClick={() => move(node.index - 1)}
-        >
-          <ArrowUp />
-        </IconAction>
-        <IconAction
-          label={`Move ${node.label} down`}
-          disabled={node.index === node.count - 1}
-          onClick={() => move(node.index + 1)}
-        >
-          <ArrowDown />
-        </IconAction>
-        <IconAction
-          label={`View source of ${node.label}`}
-          onClick={() =>
-            openDialog({
-              kind: "source",
-              plateId: plate.id,
-              operationId: operation.id,
-            })
-          }
-        >
-          <FileCode2 />
-        </IconAction>
-        <IconAction label={`Remove ${node.label}`} onClick={remove}>
-          <X />
-        </IconAction>
+        <RowActions>
+          <RunOperationMenu
+            plate={plate}
+            operation={operation}
+            label={node.label}
+            compact
+          />
+          <IconAction
+            label={`Move ${node.label} up`}
+            disabled={node.index === 0}
+            onClick={() => move(node.index - 1)}
+          >
+            <ArrowUp />
+          </IconAction>
+          <IconAction
+            label={`Move ${node.label} down`}
+            disabled={node.index === node.count - 1}
+            onClick={() => move(node.index + 1)}
+          >
+            <ArrowDown />
+          </IconAction>
+          <IconAction
+            label={`View source of ${node.label}`}
+            onClick={() =>
+              openDialog({
+                kind: "source",
+                plateId: plate.id,
+                operationId: operation.id,
+              })
+            }
+          >
+            <FileCode2 />
+          </IconAction>
+          <IconAction label={`Remove ${node.label}`} onClick={remove}>
+            <X />
+          </IconAction>
+        </RowActions>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <OperationMenu
@@ -1129,6 +1250,8 @@ export function TreeRowView(props: RowProps) {
       return <FixturesRow {...props} node={node} />
     case "fixture":
       return <FixtureRow {...props} node={node} />
+    case "dowel-pins":
+      return <DowelPinsRow {...props} node={node} />
     case "operations":
       return <OperationsRow {...props} node={node} />
     case "operation":

@@ -26,6 +26,8 @@ import { DiagnosticsList } from "./diagnostics-list"
 import { NameField } from "@/components/name-field"
 import { OperationEditor } from "./operation-editors"
 import { OperationToolsPanel } from "./operation-tools-panel"
+import { operationLabel } from "@/domain/operations/operation-label"
+import { RunOperationMenu } from "../run-operation"
 
 const SUPPRESS_HINT =
   "Kept on the plate, but left out of its program: Run, NC export and their checks skip it."
@@ -236,6 +238,13 @@ export function OperationInspector({
           plate={plate}
           operation={operation}
         />
+        <div className="flex">
+          <RunOperationMenu
+            plate={plate}
+            operation={operation}
+            label={operationLabel(operation)}
+          />
+        </div>
         <OperationPaths
           key={`${operation.id}-paths`}
           plate={plate}

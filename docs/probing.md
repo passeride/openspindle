@@ -127,6 +127,7 @@ The rest are rules in the one [rule list](workspace-model.md#rules), by task wha
 | `probing/anchors-not-read`, `probing/live-anchors-unavailable`, `probing/anchors-changed`                                                          | `run`        | An anchored placement's, or an edges trace's, anchors read from the connected machine, the plate's, and still its stored anchors; each failure offers **Read anchors** |
 | `height-map/no-samples`, `height-map/size-mismatch`, `height-map/missing-samples`, `height-map/outliers`, `height-map/tilted`, `height-map/uneven` | `height-map` | A height map read at the review pause ([height map](height-map.md#reviewing-the-height-map))                                                                           |
 | `tool-probe-slot`, `tool-probe-elsewhere`                                                                                                          | `tool`       | A probe in the probe slots and nowhere else                                                                                                                            |
+| `tool-laser-numbered`                                                                                                                              | `tool`       | A laser only as the program's (implicit) tool, never in a numbered entry ([laser](laser.md))                                                                           |
 
 ## Opening older projects
 

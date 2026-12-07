@@ -23,6 +23,16 @@ const side = (id, label) => ({
     { value: "back", label: "Back (mirrored)" },
   ],
 })
+const fill = (id, value) => ({
+  id,
+  label: "Fill",
+  type: "select",
+  default: value,
+  options: [
+    { value: "shapes", label: "Each shape" },
+    { value: "raster", label: "Raster" },
+  ],
+})
 const parameterGroups = {
   zsafe: "board",
   zchange: "board",
@@ -34,8 +44,10 @@ const parameterGroups = {
   millFeed: "isolation",
   millVertfeed: "isolation",
   millSpeed: "isolation",
+  maskMount: "mask",
   maskDepth: "mask",
   maskDiameter: "mask",
+  maskInset: "mask",
   maskFeed: "mask",
   maskVertfeed: "mask",
   maskSpeed: "mask",
@@ -61,6 +73,21 @@ const parameterGroups = {
   bridges: "outline",
   bridgesnum: "outline",
   zbridges: "outline",
+  maskLaserSpot: "laser-mask",
+  maskLaserPower: "laser-mask",
+  maskLaserSpeed: "laser-mask",
+  maskLaserInset: "laser-mask",
+  maskLaserSpacing: "laser-mask",
+  maskLaserPasses: "laser-mask",
+  maskLaserZ: "laser-mask",
+  maskLaserFill: "laser-mask",
+  silkLaserSpot: "laser-silk",
+  silkLaserPower: "laser-silk",
+  silkLaserSpeed: "laser-silk",
+  silkLaserSpacing: "laser-silk",
+  silkLaserPasses: "laser-silk",
+  silkLaserZ: "laser-silk",
+  silkLaserFill: "laser-silk",
 }
 /** Drilling values only one drill method uses; the others apply to both. */
 const parameterMethods = {
@@ -73,7 +100,7 @@ const parameterMethods = {
 export const inputs = [
   {
     id: "front",
-    label: "Front",
+    label: "Front copper",
     accept: ".gbr,.ger,.gtl",
     detect: {
       suffixes: ["f_cu.gbr", "f.cu.gbr", "f_cu.ger", "f.cu.ger", ".gtl"],
@@ -82,7 +109,7 @@ export const inputs = [
   },
   {
     id: "back",
-    label: "Back",
+    label: "Back copper",
     accept: ".gbr,.ger,.gbl",
     detect: {
       suffixes: ["b_cu.gbr", "b.cu.gbr", "b_cu.ger", "b.cu.ger", ".gbl"],
@@ -117,6 +144,54 @@ export const inputs = [
         ".gbs",
       ],
       contentIncludesAll: ["TF.FileFunction,Soldermask", ",Bot"],
+    },
+  },
+  // A mask layer burnt off its pads by a laser: chosen in the Operation field, never detected,
+  // as a mask file starts as the milled mask.
+  {
+    id: "front-mask-laser",
+    label: "Front mask (laser)",
+    accept: ".gbr,.ger,.gts",
+    detect: { suffixes: [], contentIncludesAll: [] },
+  },
+  {
+    id: "back-mask-laser",
+    label: "Back mask (laser)",
+    accept: ".gbr,.ger,.gbs",
+    detect: { suffixes: [], contentIncludesAll: [] },
+  },
+  {
+    id: "front-silk",
+    label: "Front silkscreen (laser)",
+    accept: ".gbr,.ger,.gto",
+    detect: {
+      suffixes: [
+        "f_silkscreen.gbr",
+        "f.silkscreen.gbr",
+        "f_silks.gbr",
+        "f.silks.gbr",
+        "f_silkscreen.ger",
+        "f.silkscreen.ger",
+        ".gto",
+      ],
+      contentIncludesAll: ["TF.FileFunction,Legend", ",Top"],
+    },
+  },
+  {
+    id: "back-silk",
+    label: "Back silkscreen (laser)",
+    accept: ".gbr,.ger,.gbo",
+    detect: {
+      suffixes: [
+        "b_silkscreen.gbr",
+        "b.silkscreen.gbr",
+        "b_silks.gbr",
+        "b.silks.gbr",
+        "b_silkscreen.ger",
+        "b.silkscreen.ger",
+        ".gbo",
+      ],
+      contentIncludesAll: ["TF.FileFunction,Legend", ",Bot"],
     },
   },
   {
@@ -185,6 +260,20 @@ export const parameters = [
   number("millFeed", "Feed rate", 120, 1, 10000, 1, "mm/min"),
   number("millVertfeed", "Plunge feed", 60, 1, 10000, 1, "mm/min"),
   number("millSpeed", "Spindle speed", 12000, 1, 100000, 1, "rpm"),
+  {
+    // A rigid tool cuts as deep as its depth says, so the board's height map matters; a
+    // spring-loaded (floating) engraver rides the surface, its depth only a slight preload,
+    // and cuts its tip's width.
+    id: "maskMount",
+    label: "Tool mount",
+    type: "select",
+    default: "rigid",
+    options: [
+      { value: "rigid", label: "Rigid" },
+      { value: "spring", label: "Spring-loaded" },
+    ],
+  },
+  // Just through the cured mask (about 0.02–0.03 mm) and into the copper (about 0.035 mm).
   number("maskDepth", "Depth", -0.02, -2, -0.001, 0.001, "mm"),
   number(
     "maskDiameter",
@@ -195,8 +284,11 @@ export const parameters = [
     0.000001,
     "mm"
   ),
-  number("maskFeed", "Feed rate", 120, 1, 10000, 1, "mm/min"),
-  number("maskVertfeed", "Plunge feed", 60, 1, 10000, 1, "mm/min"),
+  // How far inside each opening's edge the cleared area stops, so the mask keeps covering the
+  // copper's edge; an opening narrower than the tool after it is left covered.
+  number("maskInset", "Pad inset", 0.05, 0, 1, 0.005, "mm"),
+  number("maskFeed", "Feed rate", 300, 1, 10000, 1, "mm/min"),
+  number("maskVertfeed", "Plunge feed", 100, 1, 10000, 1, "mm/min"),
   number("maskSpeed", "Spindle speed", 12000, 1, 100000, 1, "rpm"),
   number("maskStepover", "Stepover", 50, 1, 50, 1, "%"),
   // How many times each opening is cleared: every ring goes round that many times.
@@ -236,6 +328,24 @@ export const parameters = [
   number("bridges", "Holding tab width (0 disables)", 1, 0, 20, 0.1, "mm"),
   number("bridgesnum", "Holding tab count", 4, 0, 32, 1),
   number("zbridges", "Holding tab top", -1, -20, 0, 0.01, "mm"),
+  // Laser: the spot follows the edge of what it burns, a pad's inset inward for the mask. Fill
+  // chooses each shape traced and filled in turn, or every shape rastered together: the mask
+  // rasters, so isolated pads side by side take their heat a line at a time.
+  fill("maskLaserFill", "raster"),
+  number("maskLaserSpot", "Spot size", 0.1, 0.01, 2, 0.001, "mm"),
+  number("maskLaserPower", "Power", 50, 0.1, 100, 0.1, "%"),
+  number("maskLaserSpeed", "Speed", 600, 1, 20000, 1, "mm/min"),
+  number("maskLaserInset", "Pad inset", 0.05, 0, 1, 0.005, "mm"),
+  number("maskLaserSpacing", "Line spacing", 0.05, 0.01, 1, 0.005, "mm"),
+  number("maskLaserPasses", "Passes", 2, 1, 20, 1),
+  number("maskLaserZ", "Focus height", 0, -5, 20, 0.01, "mm"),
+  fill("silkLaserFill", "shapes"),
+  number("silkLaserSpot", "Spot size", 0.1, 0.01, 2, 0.001, "mm"),
+  number("silkLaserPower", "Power", 15, 0.1, 100, 0.1, "%"),
+  number("silkLaserSpeed", "Speed", 1500, 1, 20000, 1, "mm/min"),
+  number("silkLaserSpacing", "Line spacing", 0.05, 0.01, 1, 0.005, "mm"),
+  number("silkLaserPasses", "Passes", 1, 1, 20, 1),
+  number("silkLaserZ", "Focus height", 0, -5, 20, 0.01, "mm"),
   number("mirrorAxis", "Back-side flip axis X", 0, -1000, 1000, 0.01, "mm"),
   {
     id: "zeroStart",
@@ -250,6 +360,12 @@ export const parameters = [
     ? { method: parameterMethods[parameter.id] }
     : {}),
 }))
+
+/**
+ * The comment a milled mask program carries when openings are narrower than its tool after the
+ * pad inset and stay covered: after it, their count, a full stop and where they are.
+ */
+export const MASK_COVERED_NOTE = "Mask openings left covered:"
 
 export const LIMITS = Object.freeze({
   inputFile: 8 * 1024 * 1024,

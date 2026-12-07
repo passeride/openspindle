@@ -94,7 +94,7 @@ export function ImporterView({
             "The project changed before this import started. Import the files again."
           )
         const target = targetPlate(plate, context(), true)
-        const operations: Operation[] = []
+        const read: { operation: Operation; silk: boolean }[] = []
         for (const file of files) {
           // Only Gerber and drill files; anything else dropped with them is ignored.
           if (!hasAcceptedExtension(file.name)) continue
@@ -117,14 +117,20 @@ export function ImporterView({
             throw new Error(
               `${file.name} is too large to keep in an operation.`
             )
-          operations.push(
-            createOperation(operationName(data), {
+          read.push({
+            operation: createOperation(operationName(data), {
               kind: "pcb",
               data,
               nc: null,
-            })
-          )
+            }),
+            silk: role === "front-silk" || role === "back-silk",
+          })
         }
+        // Silkscreen is a laser's: it comes in with silkscreen alone, not with a board's layers.
+        const layers = read.some((item) => !item.silk)
+        const operations = read
+          .filter((item) => !layers || !item.silk)
+          .map((item) => item.operation)
         if (!operations.length)
           throw new Error(
             "No supported PCB files found. Choose copper, solder mask, outline or drill files."

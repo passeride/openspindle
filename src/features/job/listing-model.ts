@@ -37,6 +37,7 @@ export const PAUSE_LABELS: Record<PausePoint["reason"], string> = {
   "stop-before": "Stop before operation",
   review: "Height-map review",
   program: "Program pause",
+  "install-pins": "Install dowel pins",
 }
 
 export const CHANGE_LABELS: Record<ProgramChange["reason"], string> = {

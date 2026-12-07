@@ -16,6 +16,12 @@ function programPauseDescription(view: JobViewOf<"paused-program">): string {
 function pauseText(view: PauseView): { title: string; description: string } {
   switch (view.kind) {
     case "paused-before-operation":
+      if (view.point.reason === "install-pins")
+        return {
+          title: "Install the dowel pins",
+          description:
+            "The dowel holes are cut. Put the pins in them, through the board into the spoilboard, then Continue.",
+        }
       return {
         title: view.operation
           ? `Paused before ${view.operation.name}`

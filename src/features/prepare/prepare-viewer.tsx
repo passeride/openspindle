@@ -62,6 +62,7 @@ import {
   selectedSections,
   useSectionSelection,
 } from "./selection"
+import { dowelPinsId } from "@/domain/compile/dowel-keep-out"
 import {
   fixtureKey,
   useHiddenFixtures,
@@ -217,9 +218,10 @@ function useHiddenFixtureIds(): Readonly<Record<string, string[]>> {
       Object.fromEntries(
         plates.map((plate) => [
           plate.id,
-          plate.setup.fixtures
-            .filter((fixture) => hidden.has(fixtureKey(plate.id, fixture.id)))
-            .map((fixture) => fixture.id),
+          [
+            ...plate.setup.fixtures.map((fixture) => fixture.id),
+            ...plate.operations.map(({ id }) => dowelPinsId(id)),
+          ].filter((id) => hidden.has(fixtureKey(plate.id, id))),
         ])
       ),
     [hidden, plates]

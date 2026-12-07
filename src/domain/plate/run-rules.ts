@@ -21,14 +21,15 @@ const plateHasOperations: StageRule<"run"> = {
   stage: "run",
   label: "Operations",
   description:
-    "A plate without operations it machines (none, or only suppressed ones) has nothing to run; Prepare reports nothing for it.",
+    "A plate without operations it machines (none, or only suppressed ones or ones Run leaves out) has nothing to run; Prepare reports nothing for it.",
   severity: "error",
   configurable: false,
   chain: PLATE_CHAIN,
-  // Run's subjects are the plate as it machines (`activePlate`).
+  // Run's subjects are the plate as Run machines it (`runPlate`).
   test: ({ plate }) => !plate || plate.operations.length > 0,
   explain: () => ({
-    problem: "Add an operation to this plate, or stop suppressing one.",
+    problem:
+      "Add an operation to this plate, or stop suppressing one or leaving it out of Run.",
     about: PLATE_SUBJECT,
   }),
 }

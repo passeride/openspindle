@@ -1,7 +1,7 @@
 import { readNcBlock } from "@/machine/contract"
 import type { RuleFixes } from "@/machine/contract"
 import type { ProgramTool } from "@/domain/nc/cam-markers"
-import { isProbe, toolKindKey } from "@/domain/tools/tool"
+import { isLaser, isProbe, toolKindKey } from "@/domain/tools/tool"
 import type { Tool } from "@/domain/tools/tool"
 import { toolSubject } from "../diagnostics"
 import type { QuickFix } from "../diagnostics"
@@ -550,6 +550,23 @@ const toolProbeElsewhere: StageRule<"tool"> = {
   fixes: assignToolFix,
 }
 
+const toolLaserNumbered: StageRule<"tool"> = {
+  id: "tool-laser-numbered",
+  stage: "tool",
+  label: "Laser only as the program's tool",
+  description:
+    "A laser module runs only in laser operations, whose machine's laser mode takes it, as the program's tool. In a numbered entry a tool change would take it as a cutter, and the program would start the spindle with it.",
+  severity: "error",
+  configurable: false,
+  chain: TOOL_CHAIN,
+  test: ({ entry, tool }) => !tool || entry.number === null || !isLaser(tool),
+  explain: ({ first: { entry } }) => ({
+    problem: `${capitalize(toolNumberText(entry.number))} would cut with the laser module; assign a cutting tool.`,
+    about: toolSubject(entry.number),
+  }),
+  fixes: assignToolFix,
+}
+
 /**
  * What each entry of a plate's tool table needs, which blocks Run: a library tool that is still
  * in the library, and a probe exactly in a probe's slot (T0, the 3D probe's). The table itself
@@ -560,4 +577,5 @@ export const TOOL_RULES: readonly StageRule<"tool">[] = [
   toolMissing,
   toolProbeSlot,
   toolProbeElsewhere,
+  toolLaserNumbered,
 ]

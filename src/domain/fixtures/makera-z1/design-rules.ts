@@ -43,6 +43,30 @@ export const toolSetterClearance: StageRule<"move"> = {
   }),
 }
 
+/**
+ * The stock's footprint, widened by a margin, must not cover the fixed tool setter (the
+ * cylinder `toolSetterClearance` configures): no blank can sit there, and no tool could be
+ * measured. The design-rule evaluator checks it, on the plate's setup rather than its moves.
+ */
+export const stockOverToolSetter: StageRule<"move"> = {
+  id: "stock-over-tool-setter",
+  stage: "move",
+  label: "Stock over the tool setter",
+  description:
+    "The stock's footprint, with a margin, must not cover the fixed tool setter: a blank cannot sit there, and tools could not be measured.",
+  severity: "error",
+  configurable: true,
+  machines: [MAKERA_Z1_ID],
+  parameters: [parameter("margin", "Margin", 0, 50, 1)],
+  test: (_subject: MoveSubject) => true,
+  locate: () => [],
+  explain: () => ({
+    problem: "covers the fixed tool setter",
+    advice: "Enter the blank's real size, or move it clear of the tool setter.",
+  }),
+}
+
 export const Z1_DESIGN_RULES: readonly StageRule<"move">[] = [
   toolSetterClearance,
+  stockOverToolSetter,
 ]
