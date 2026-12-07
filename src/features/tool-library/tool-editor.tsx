@@ -32,7 +32,9 @@ import { ToolImage } from "@/components/workspace/tool-image"
 import {
   createHolder,
   createPreset,
+  defaultLaserProfile,
   defaultProbeProfile,
+  isLaser,
   toolKindKey,
 } from "@/domain/tools/tool"
 import type {
@@ -75,6 +77,7 @@ const TOOL_KINDS = [
   "radius mill",
   "engraving",
   "probe",
+  "laser",
   "other",
 ]
 const TOOL_MATERIALS = ["carbide", "HSS", "ceramics", "diamond", "PCD"]
@@ -201,11 +204,15 @@ function GeneralSection({ form, source }: SectionProps) {
           <form.AppField
             name="kind"
             listeners={{
-              // Only a probe has a profile: a tool that becomes one starts with the default.
+              // Only a probe or a laser has a profile: a tool that becomes one starts with the
+              // default.
               onChange: ({ value }) => {
                 const fresh = defaultProbeProfile(value)
                 if ((fresh === null) !== (form.getFieldValue("probe") === null))
                   form.setFieldValue("probe", fresh)
+                const laser = defaultLaserProfile(value)
+                if ((laser === null) !== (form.getFieldValue("laser") == null))
+                  form.setFieldValue("laser", laser)
               },
             }}
           >
@@ -263,6 +270,22 @@ function GeneralSection({ form, source }: SectionProps) {
                         hint="Conductive rods require an electrical path through the contacted reference to the machine table."
                         choices={PROBE_CONTACTS}
                       />
+                    )}
+                  </form.AppField>
+                </>
+              )
+            }
+          </form.Subscribe>
+          <form.Subscribe selector={(state) => state.values.laser != null}>
+            {(profiled) =>
+              profiled && (
+                <>
+                  <form.AppField name="laser.power">
+                    {(field) => <field.NumberField label="Power" unit="W" />}
+                  </form.AppField>
+                  <form.AppField name="laser.wavelength">
+                    {(field) => (
+                      <field.NumberField label="Wavelength" unit="nm" />
                     )}
                   </form.AppField>
                 </>
@@ -335,6 +358,13 @@ function GeneralSection({ form, source }: SectionProps) {
   )
 }
 
+/** What a tool's diameter is: a probe's tip, a laser's spot, else what it cuts. */
+function diameterLabel(draft: ToolDraft) {
+  if (draft.probe !== null) return "Probe tip diameter"
+  if (isLaser(draft)) return "Spot size"
+  return "Cutting diameter"
+}
+
 function GeometrySection({ form }: SectionProps) {
   return (
     <form.Subscribe selector={(state) => state.values}>
@@ -369,7 +399,7 @@ function GeometryFields({
       <form.AppField name="diameter">
         {(field) => (
           <field.NumberField
-            label={probing ? "Probe tip diameter" : "Cutting diameter"}
+            label={diameterLabel(draft)}
             unit="mm"
             hint={
               shape

@@ -7,6 +7,9 @@ import { boxRect, contains, mapRect, rectAt } from "../geometry/rect"
 import type { Rect } from "../geometry/rect"
 import { editOperation } from "../rules/diagnostics"
 import type { OperationRuleSubject, StageRule } from "../rules/stages"
+import { MASK_COVERED_NOTE } from "./manifest.mjs"
+import type { PCBOperationData } from "./operation-data"
+import { isSpringMounted, operationGroup } from "./operation-settings"
 import { plotOrigin } from "./plot-origin"
 
 const mm = (value: number) => formatMillimetres(Number(value.toFixed(2)))
@@ -126,6 +129,78 @@ const plotOriginBottomLeft: StageRule<"operation"> = {
   fixes: editOperation,
 }
 
+/** A milled mask operation's data (Front mask or Back mask, not the laser's); null for another. */
+function millMask({
+  operation,
+}: OperationRuleSubject): PCBOperationData | null {
+  if (operation.source.kind !== "pcb") return null
+  const { data } = operation.source
+  return operationGroup(data.file.role) === "mask" ? data : null
+}
+
+/**
+ * Whether a milled mask operation cuts at a fixed depth without a height map probed on its
+ * plate before it: its rigid tool then follows the bed rather than the board. A spring-loaded
+ * tool rides the board's surface and needs none.
+ */
+function maskWithoutHeightMap(subject: OperationRuleSubject): boolean {
+  const data = millMask(subject)
+  if (!data || isSpringMounted(data.generatedValues ?? data.values))
+    return false
+  const { operations } = subject.plate
+  const index = operations.findIndex(({ id }) => id === subject.operation.id)
+  return !operations
+    .slice(0, Math.max(0, index))
+    .some(({ source }) => source.kind === "probing" && source.task === "grid")
+}
+
+const maskHeightMap: StageRule<"operation"> = {
+  id: "pcb/mask-height-map",
+  stage: "operation",
+  label: "Milled mask follows a height map",
+  description:
+    "Milled mask clearing cuts a few hundredths of a millimetre deep, less than a board varies in height across the bed. A rigid tool follows the board only along a height map probed before it; a spring-loaded tool rides the surface and needs none.",
+  severity: "warning",
+  configurable: true,
+  test: (subject) => !maskWithoutHeightMap(subject),
+  explain: ({ first }) => ({
+    problem: `${first.operation.name} clears mask with a rigid tool, and no height map is probed on this plate before it.`,
+    advice:
+      "Probe a height map on this plate before the mask operation, on bare copper: before the mask is applied, or on spots left taped, with the board kept on its dowels. Or set the operation's Tool mount to Spring-loaded for a spring-loaded engraver.",
+    about: operationSubject(first.operation.id),
+  }),
+  fixes: editOperation,
+}
+
+/** What a milled mask operation's program leaves covered, as its note says; null for none. */
+function coveredOpenings(subject: OperationRuleSubject): string | null {
+  if (!millMask(subject) || subject.operation.source.kind !== "pcb") return null
+  const nc = subject.operation.source.nc ?? ""
+  const note = nc
+    .split("\n", 12)
+    .find((line) => line.startsWith(`; ${MASK_COVERED_NOTE}`))
+  if (!note) return null
+  return note.slice(`; ${MASK_COVERED_NOTE}`.length).replace(/^\s*\d+\.\s*/, "")
+}
+
+const maskOpeningsCovered: StageRule<"operation"> = {
+  id: "pcb/mask-covered",
+  stage: "operation",
+  label: "Mask openings fit the tool",
+  description:
+    "A milled mask opening narrower than the tool's effective diameter after the pad inset is skipped, and its pad stays covered.",
+  severity: "warning",
+  configurable: true,
+  test: (subject) => !coveredOpenings(subject),
+  explain: ({ first }) => ({
+    problem: `${first.operation.name}: ${coveredOpenings(first) ?? "some mask openings are narrower than the tool and stay covered."}`,
+    advice:
+      "Choose a narrower tool or a smaller pad inset, or clear those pads another way, such as with the laser.",
+    about: operationSubject(first.operation.id),
+  }),
+  fixes: editOperation,
+}
+
 /**
  * PCB operations, whose programs keep KiCad's plot origin: plotted from the board's bottom-left
  * corner, their cuts must land on the stock.
@@ -133,4 +208,6 @@ const plotOriginBottomLeft: StageRule<"operation"> = {
 export const PCB_RULES: readonly StageRule<"operation">[] = [
   plotOriginBottomLeft,
   boardOnStock,
+  maskHeightMap,
+  maskOpeningsCovered,
 ]

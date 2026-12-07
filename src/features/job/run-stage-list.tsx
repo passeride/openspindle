@@ -35,6 +35,7 @@ import { placementHeight } from "@/domain/probing/placement"
 import { outlineTarget } from "@/domain/probing/tasks/outline/params"
 import { itemEdges, sameEdge } from "@/domain/plate/item-edges"
 import { kitForPlate } from "@/domain/fixtures/catalog"
+import { laserChange, laserEntry } from "@/domain/laser/laser-operation"
 import { bossDiameterReading } from "@/domain/probing/probe-calibration"
 import { anchorCalibrationIssue } from "@/domain/anchors/calibration"
 import { methodFor } from "@/domain/probing/strategies"
@@ -74,7 +75,7 @@ import { SaveAsAnchor } from "./save-as-anchor"
 import { inspectionReport } from "./inspection-report"
 import type { RunChecklist } from "./run-checklist"
 import { useReadAnchorsFix } from "@/features/prepare/quick-fix"
-import { runStages } from "./run-stages"
+import { changesTo, runStages } from "./run-stages"
 import type { OperationStage, StageStatus } from "./run-stages"
 import { StageCard } from "./stage-card"
 import { ToolChangePrompt } from "./tool-change-prompt"
@@ -244,28 +245,25 @@ function anchorName(subject: JobSubject, anchorId: string): string {
   )
 }
 
-/** "T1 · name" for each tool the operation's program changes to, as the plate was run. */
+/**
+ * "T1 · name" for each tool the operation's program changes to, as the plate was run; a laser
+ * operation's laser is the entry it runs with, under the number its machine takes it as.
+ */
 function toolNames(
   operation: Operation,
   subject: JobSubject,
   tools: readonly Tool[]
 ): string[] {
-  return [
-    ...new Set(
-      subject.compiled.sections
-        .filter(
-          (section) =>
-            section.kind === "tool-change" &&
-            section.operationId === operation.id &&
-            section.tool !== null
-        )
-        .map((section) => section.tool as number)
-    ),
-  ].map((number) => {
-    const toolId = subject.plate.tools.find(
-      (entry) => entry.number === number
-    )?.toolId
-    const tool = tools.find((item) => item.id === toolId)
+  const laser = laserChange(operation, kitForPlate(subject.plate).laser)
+  const numbers = changesTo(subject, operation).filter(
+    (number): number is number => number !== null
+  )
+  return [...new Set(numbers)].map((number) => {
+    const entry =
+      number === laser
+        ? laserEntry(operation, subject.plate)
+        : subject.plate.tools.find((item) => item.number === number)
+    const tool = tools.find((item) => item.id === entry?.toolId)
     return tool ? `T${number} · ${tool.name}` : `T${number}`
   })
 }

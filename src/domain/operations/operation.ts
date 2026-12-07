@@ -1,6 +1,7 @@
 import { z } from "zod"
 import { FacingParamsSchema } from "./facing"
 import { PatternSpecSchema } from "./pattern"
+import { LaserGridParamsSchema } from "../laser/laser-grid"
 import { BoundedDiameterSchema } from "../probing/probe-calibration"
 import { AnchorCalibrationSchema } from "../anchors/calibration"
 import { utf8ByteLength } from "@/machine/contract"
@@ -193,6 +194,11 @@ export const OperationSourceSchema = z.discriminatedUnion("kind", [
   PcbSourceSchema,
   UnsupportedSourceSchema,
   ProbingSourceSchema,
+  /** A laser test grid: squares at a range of powers and speeds, burnt with the program's tool. */
+  z.object({
+    kind: z.literal("laser-grid"),
+    params: LaserGridParamsSchema,
+  }),
 ])
 export type OperationSource = z.infer<typeof OperationSourceSchema>
 export type SourceKind = OperationSource["kind"]

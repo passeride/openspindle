@@ -20,6 +20,7 @@ import type {
   Probe3dRoutine,
 } from "../../probing/tasks/origin/params"
 import { ORIGIN_ROUTINE, distanceSigns, routineOf } from "./3d-probe/blocks"
+import { LASER_MODE_OFF, LASER_MODE_ON, LASER_TOOL } from "./laser"
 import { gridSamples } from "./wired-probe/grid"
 import { CLEARANCE_Z } from "./wired-probe/travel"
 import {
@@ -74,7 +75,16 @@ const Z1 = {
 
 const G_CODES = new Set([10, 28, 32, 38.2, 38.3, 38.4, 38.5, 38.6, 53])
 /** Tool changes and the firmware's automation, and codes of the Z1's NC that move nothing. */
-const M_CODES = new Set([6, 370, 494, 494.1, 494.2, 495])
+const M_CODES = new Set([
+  6,
+  370,
+  494,
+  494.1,
+  494.2,
+  495,
+  LASER_MODE_ON,
+  LASER_MODE_OFF,
+])
 /** M480 with a subcode: the firmware's 3D probing, which `routineOf` tells apart by its text. */
 const runsOrigin = (code: number) =>
   Math.trunc(code) === ORIGIN_ROUTINE && code !== ORIGIN_ROUTINE
@@ -260,6 +270,7 @@ class Z1Preview implements GCodeFirmware {
     const moves = new Moves(block.position)
     const g = (code: number) => block.gCodes.includes(code)
     if (block.mCodes.includes(6)) return this.change(block, moves)
+    if (block.mCodes.includes(LASER_MODE_ON)) return this.laserOn(block, moves)
     if (block.mCodes.includes(495)) return this.automation(block, moves)
     if (block.mCodes.some(runsOrigin)) return this.originProbing(block)
     if (g(53)) return this.machineMove(block, moves)
@@ -612,6 +623,14 @@ class Z1Preview implements GCodeFirmware {
   private park(moves: Moves, tool: number) {
     moves.z(this.frame.z(Z1.clearanceZ), { ...RAPID, tool })
     moves.xy(this.frame.xy(Z1.clearance), { ...RAPID, tool })
+  }
+
+  /**
+   * M321: the change to the laser module (M6 T8888) and laser mode. Its offset puts the focus
+   * where the program moves to, which the preview draws as the tool's tip.
+   */
+  private laserOn(block: FirmwareBlock, moves: Moves): FirmwareEffect {
+    return this.change({ ...block, selectedTool: LASER_TOOL }, moves)
   }
 
   /** M6: the manual tool change, then calibrating the new tool; a held tool changes nothing. */
