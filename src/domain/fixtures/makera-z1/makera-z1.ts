@@ -21,6 +21,7 @@ import { Z1LBracketThick, Z1LBracketThin } from "./l-bracket"
 import { MAKERA_CAM } from "./makera-cam"
 import { Z1MdfBed, Z1_MDF_ENTRY_POCKETS } from "./mdf-bed"
 import { Z1MdfWasteboard } from "./mdf-wasteboard"
+import { Z1_LASER } from "./laser"
 import { Z1_GLOSSARY } from "./nc-glossary"
 import { isZ1Park, readZ1Block, z1VacuumSwitch } from "./nc-grammar"
 import { Z1_GENERIC_SPECS, Z1_PROBING_NC } from "./probing-nc"
@@ -117,6 +118,8 @@ export class MakeraZ1 extends FixtureKit {
     },
   ]
   override readonly spindleRange = Z1_SPINDLE_RANGE
+  /** The Makera Z1 Laser Module, which the firmware runs in its laser mode. */
+  override readonly laser = Z1_LASER
   readonly id = MAKERA_Z1_ID
   readonly name = "Makera Z1"
   readonly deviceModels = ["Z1", "Z1 Pro"]

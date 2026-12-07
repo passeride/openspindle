@@ -59,6 +59,7 @@ import {
   MILL_DRILL,
   drillMethod,
   geometryFields,
+  isBackRole,
   operationGroup,
   operationKind,
   operationKindLabel,
@@ -250,6 +251,28 @@ const methodParameter = parameters.find(
   (parameter): parameter is SelectParameter =>
     parameter.id === "drillMethod" && parameter.type === "select"
 )
+
+/** The roles the converter generates a program for. */
+const GENERATION_ROLES = [
+  "front",
+  "back",
+  "front-mask",
+  "back-mask",
+  "front-mask-laser",
+  "back-mask-laser",
+  "front-silk",
+  "back-silk",
+  "outline",
+  "drill",
+] as const
+
+/** A laser's power is the user's own: choosing a tool or preset never replaces it. */
+const LASER_POWER: readonly string[] = ["maskLaserPower", "silkLaserPower"]
+
+const isGenerationRole = (
+  role: string
+): role is (typeof GENERATION_ROLES)[number] =>
+  (GENERATION_ROLES as readonly string[]).includes(role)
 
 const isConflict = (error: unknown) =>
   error instanceof RpcError && error.code === "CONFLICT"
@@ -554,14 +577,7 @@ export function OperationEditor({
       }
       // Separate operations share the KiCad origin; never shift one file on its own.
       settings.zeroStart = false
-      if (
-        role !== "front" &&
-        role !== "back" &&
-        role !== "front-mask" &&
-        role !== "back-mask" &&
-        role !== "outline" &&
-        role !== "drill"
-      )
+      if (!isGenerationRole(role))
         throw new Error("Choose an operation before generating its toolpath.")
       const generated = await host.pcb.generate(
         {
@@ -692,7 +708,7 @@ export function OperationEditor({
     const overrides: Values = { ...data.values }
     for (const key of cuttingFields) {
       // Mask depth belongs to this operation, independently of its tool or preset.
-      if (key === "maskDepth") continue
+      if (key === "maskDepth" || LASER_POWER.includes(key)) continue
       delete overrides[key]
       // Declining the preset keeps the current cutting values; a new tool brings its size.
       const geometry = geometryFields.includes(key)
@@ -845,8 +861,7 @@ export function OperationEditor({
     Math.ceil(new TextEncoder().encode(data.file.content).byteLength / 1024)
   )
   const mirrored =
-    role === "back" ||
-    role === "back-mask" ||
+    isBackRole(role) ||
     (role === "drill" && values.drillSide === "back") ||
     (role === "outline" && values.cutSide === "back")
   const mirrorAxis = parameters.find(

@@ -103,7 +103,7 @@ export function readLoops(program) {
  * The openings the loops bound, each its outer path and the holes in it, in the order their
  * first loops come; `sign` is the direction pcb2gcode went round them (that of `areaD`).
  */
-function openingsOf(loops) {
+export function openingsOf(loops) {
   // The four-argument form keeps `PRECISION`; the two-argument one rounds to 0.01 mm.
   const united = unionD(loops, [], FillRule.EvenOdd, PRECISION)
   const outers = united.filter((path) => areaD(path) > 0)
@@ -129,7 +129,7 @@ function openingsOf(loops) {
   return openings.sort((a, b) => a.first - b.first)
 }
 
-const shrink = (paths, delta) =>
+export const shrink = (paths, delta) =>
   delta === 0
     ? paths
     : inflatePathsD(
@@ -143,7 +143,7 @@ const shrink = (paths, delta) =>
       )
 
 /** How far an opening's tool area reaches inward: the largest shrink that leaves any of it. */
-function depthOf(paths) {
+export function depthOf(paths) {
   // Nothing is left once the shrink passes half the opening's width or height.
   const xs = paths[0].map((point) => point.x)
   const ys = paths[0].map((point) => point.y)

@@ -2,12 +2,20 @@ import type { GCodeSegment, Point3 } from "@/domain/nc/gcode"
 import { formatMillimetres } from "../geometry/millimetres"
 import { operationSubject } from "../diagnostics"
 import type { Area } from "../diagnostics"
+import { isLaserOperation } from "../laser/laser-operation"
 import { operationPhase } from "../operations/kinds"
 import type { OperationRuleSubject, StageRule } from "../rules/stages"
 import { isProbeSlot } from "../tools/tool-table"
 import type { CompiledPlate } from "./compile"
 
 const EPSILON = 0.001
+
+/**
+ * How far over the stock top a laser operation may burn without a warning, mm: the top of its
+ * Focus height range. A laser marks without touching, so a focus set above the surface is
+ * deliberate; only a burn higher than any focus it can set means the work origin's Z is wrong.
+ */
+const LASER_FOCUS_RANGE = 20
 
 const mm = (value: number) => formatMillimetres(Number(value.toFixed(3)))
 
@@ -141,12 +149,13 @@ const cutsAboveStock: StageRule<"operation"> = {
   stage: "operation",
   label: "Cuts reach the stock from below",
   description:
-    "A machining operation whose cuts all run above the stock top has its program's Z zero somewhere the work origin does not put it, or the stock is thinner than set.",
+    "A machining operation whose cuts all run above the stock top has its program's Z zero somewhere the work origin does not put it, or the stock is thinner than set. A laser operation burns from above, at its focus height, so it is only reported more than 20 mm over the stock top.",
   severity: "warning",
   configurable: false,
   test: (subject) => {
     const cuts = stockCuts(subject)
-    return !cuts || cuts.area.min[2] <= cuts.top + EPSILON
+    const allowed = isLaserOperation(subject.operation) ? LASER_FOCUS_RANGE : 0
+    return !cuts || cuts.area.min[2] <= cuts.top + allowed + EPSILON
   },
   explain: ({ first }) => {
     const cuts = stockCuts(first)
@@ -163,7 +172,8 @@ const cutsAboveStock: StageRule<"operation"> = {
  * Machining operations whose cuts all run below the stock, or all above it: their program's Z
  * zero is not where the plate's work origin puts it. CAM programs usually cut down from Z0 on
  * the stock top, so with the work origin on the stock bottom a shallow engraving would cut
- * through the stock into what is under it.
+ * through the stock into what is under it. A laser operation's moves above the stock are its focus
+ * height: it is reported above the stock only beyond the focus range (`LASER_FOCUS_RANGE`).
  */
 export const STOCK_DEPTH_RULES: readonly StageRule<"operation">[] = [
   cutsBelowStock,

@@ -1,8 +1,24 @@
 /** Types for manifest.mjs, which the TypeScript views import. */
 
-export type GroupId = "board" | "isolation" | "mask" | "drilling" | "outline"
+export type GroupId =
+  | "board"
+  | "isolation"
+  | "mask"
+  | "drilling"
+  | "outline"
+  | "laser-mask"
+  | "laser-silk"
 export type InputId =
-  "front" | "back" | "front-mask" | "back-mask" | "outline" | "drill"
+  | "front"
+  | "back"
+  | "front-mask"
+  | "back-mask"
+  | "front-mask-laser"
+  | "back-mask-laser"
+  | "front-silk"
+  | "back-silk"
+  | "outline"
+  | "drill"
 /** How a drill operation makes its holes: one drill per size, or one end mill for all. */
 export type DrillMethod = "drill" | "mill"
 

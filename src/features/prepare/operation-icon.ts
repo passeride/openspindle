@@ -3,6 +3,7 @@ import {
   Axis3d,
   CircuitBoard,
   FileCode2,
+  Grid3x3,
   LandPlot,
   Waves,
   SquareDashed,
@@ -44,6 +45,8 @@ export function operationIcon(operation: Operation): LucideIcon {
       return CircuitBoard
     case "probing":
       return probingIcon(source)
+    case "laser-grid":
+      return Grid3x3
   }
 }
 

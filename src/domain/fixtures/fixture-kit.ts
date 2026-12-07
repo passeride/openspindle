@@ -90,7 +90,29 @@ export type FacingKeepOut = {
   readonly margin: number
 }
 
+/**
+ * How a machine's firmware runs a laser module, as its kit has it from the firmware's source:
+ * the tool number it takes the module as, the blocks that enter and leave its laser mode, and
+ * what S means there. Laser operations write machine-neutral moves (`laserBody`) whose S is the
+ * share of full power; the kit's blocks wrap them (`laserProgram`).
+ */
+export type MachineLaser = {
+  /** The tool number the firmware holds the module as in laser mode. */
+  readonly toolNumber: number
+  /**
+   * The blocks that enter laser mode with the laser off, from milling mode: those that change
+   * to the module and apply its offset.
+   */
+  readonly begin: readonly string[]
+  /** The blocks that switch the laser off and return to milling mode. */
+  readonly end: readonly string[]
+  /** The S value of full power: a move's share of power is written as that share of it. */
+  readonly fullPower: number
+}
+
 export abstract class FixtureKit {
+  /** How its firmware runs a laser module; null for a machine without one. */
+  readonly laser: MachineLaser | null = null
   readonly probePositioning: {
     readonly clearance: number
     readonly boundedNc: (

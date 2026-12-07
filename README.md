@@ -49,6 +49,15 @@ See [Guided workshop](docs/guided-workshop.md).
 
 See [Patterns / Textures](docs/patterns.md) and [the standalone engine](patterns/README.md).
 
+### Laser module
+
+- Runs the Makera Z1 Laser Module (5 W, 450 nm) in the Z1's laser mode (`M321`/`M322`): the firmware takes the module as T8888 and measures it, power is `S` on burning moves, and travel is `G0`, which never fires the laser.
+- PCB laser operations: burn the cured UV solder mask off the pads (Front/Back mask (laser), with a pad inset) and mark the silkscreen into it (Front/Back silkscreen (laser)), rastered across the layer (firing only inside shapes) or traced and filled shape by shape, at your power, speed, passes and spacing.
+- A laser test grid of squares, or rows of round pads, at a range of powers and speeds, to find your settings.
+- Wear goggles rated for 450 nm and keep the enclosure closed. Not yet run on a real Z1.
+
+See [Laser](docs/laser.md).
+
 ### FreeCAD integration and shared tooling
 
 - The companion [FreeCAD Makera Bridge](https://github.com/passeride/FreeCadMakeraBridge) can hand off a full CAM job or an individual operation to Spinnvill. The `.ospjob` package includes NC, checksum, stock bounds, a finished-part mesh in work coordinates, and available material metadata.
@@ -181,6 +190,7 @@ Machine behaviour follows the source of [Makera's Z1 firmware](https://github.co
 - tool changes, including the bare `M6` and `M3` lines pcb2gcode writes
 - Stop ending in Alarm
 - programs sent in parts
+- the laser module and laser mode ([laser](docs/laser.md#not-yet-verified-on-a-real-z1))
 
 Importing, previewing and saving projects never send anything to the machine. Machining Run lives on the Job tab; the Anchor 1 calibration guide offers explicit temporary tool-setter and bounded-contact runs with progress, tool-change prompts and Stop, without adding project plates. The Device tab explicitly saves firmware configuration and vacuum defaults; startup settings take effect after a separate restart. Work-light preferences can adjust brightness while idle and turn the light off after the configured inactivity period. Controls the machine's state does not allow are refused, and a command whose outcome is unknown is never retried. Stop does not replace the machine's emergency stop.
 
@@ -194,6 +204,7 @@ If something behaves differently, **Help › Export Protocol Trace…** saves th
 - [Guided workshop](docs/guided-workshop.md): setup, facing, cutting presets, measurement proposals, reusable processes, material removal and simulator trials
 - [Probing](docs/probing.md): [Z surface](docs/touch-off.md), [height map](docs/height-map.md), [outline trace](docs/outline-trace.md), and [corners and centres](docs/3d-probing.md) with the 3D probe
 - [PCB operations](docs/pcb.md) from KiCad Gerber and Excellon files, and setting up pcb2gcode
+- [Laser](docs/laser.md): the Z1 laser module, PCB mask and silkscreen, and the test grid
 - [Patterns / Textures](docs/patterns.md): a standalone Rust/WASM formula generator, ten engraving presets, and editing a Spinnvill operation
 - [Fusion 360](docs/fusion360.md): install the add-in, connect, and import and update NC programs
 - [Stored anchors](docs/stored-anchors.md), [models](docs/models.md) and [design rules](docs/design-rules.md)

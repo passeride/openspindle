@@ -23,6 +23,16 @@ const side = (id, label) => ({
     { value: "back", label: "Back (mirrored)" },
   ],
 })
+const fill = (id, value) => ({
+  id,
+  label: "Fill",
+  type: "select",
+  default: value,
+  options: [
+    { value: "shapes", label: "Each shape" },
+    { value: "raster", label: "Raster" },
+  ],
+})
 const parameterGroups = {
   zsafe: "board",
   zchange: "board",
@@ -61,6 +71,21 @@ const parameterGroups = {
   bridges: "outline",
   bridgesnum: "outline",
   zbridges: "outline",
+  maskLaserSpot: "laser-mask",
+  maskLaserPower: "laser-mask",
+  maskLaserSpeed: "laser-mask",
+  maskLaserInset: "laser-mask",
+  maskLaserSpacing: "laser-mask",
+  maskLaserPasses: "laser-mask",
+  maskLaserZ: "laser-mask",
+  maskLaserFill: "laser-mask",
+  silkLaserSpot: "laser-silk",
+  silkLaserPower: "laser-silk",
+  silkLaserSpeed: "laser-silk",
+  silkLaserSpacing: "laser-silk",
+  silkLaserPasses: "laser-silk",
+  silkLaserZ: "laser-silk",
+  silkLaserFill: "laser-silk",
 }
 /** Drilling values only one drill method uses; the others apply to both. */
 const parameterMethods = {
@@ -117,6 +142,54 @@ export const inputs = [
         ".gbs",
       ],
       contentIncludesAll: ["TF.FileFunction,Soldermask", ",Bot"],
+    },
+  },
+  // A mask layer burnt off its pads by a laser: chosen in the Operation field, never detected,
+  // as a mask file starts as the milled mask.
+  {
+    id: "front-mask-laser",
+    label: "Front mask (laser)",
+    accept: ".gbr,.ger,.gts",
+    detect: { suffixes: [], contentIncludesAll: [] },
+  },
+  {
+    id: "back-mask-laser",
+    label: "Back mask (laser)",
+    accept: ".gbr,.ger,.gbs",
+    detect: { suffixes: [], contentIncludesAll: [] },
+  },
+  {
+    id: "front-silk",
+    label: "Front silkscreen (laser)",
+    accept: ".gbr,.ger,.gto",
+    detect: {
+      suffixes: [
+        "f_silkscreen.gbr",
+        "f.silkscreen.gbr",
+        "f_silks.gbr",
+        "f.silks.gbr",
+        "f_silkscreen.ger",
+        "f.silkscreen.ger",
+        ".gto",
+      ],
+      contentIncludesAll: ["TF.FileFunction,Legend", ",Top"],
+    },
+  },
+  {
+    id: "back-silk",
+    label: "Back silkscreen (laser)",
+    accept: ".gbr,.ger,.gbo",
+    detect: {
+      suffixes: [
+        "b_silkscreen.gbr",
+        "b.silkscreen.gbr",
+        "b_silks.gbr",
+        "b.silks.gbr",
+        "b_silkscreen.ger",
+        "b.silkscreen.ger",
+        ".gbo",
+      ],
+      contentIncludesAll: ["TF.FileFunction,Legend", ",Bot"],
     },
   },
   {
@@ -236,6 +309,24 @@ export const parameters = [
   number("bridges", "Holding tab width (0 disables)", 1, 0, 20, 0.1, "mm"),
   number("bridgesnum", "Holding tab count", 4, 0, 32, 1),
   number("zbridges", "Holding tab top", -1, -20, 0, 0.01, "mm"),
+  // Laser: the spot follows the edge of what it burns, a pad's inset inward for the mask. Fill
+  // chooses each shape traced and filled in turn, or every shape rastered together: the mask
+  // rasters, so isolated pads side by side take their heat a line at a time.
+  fill("maskLaserFill", "raster"),
+  number("maskLaserSpot", "Spot size", 0.1, 0.01, 2, 0.001, "mm"),
+  number("maskLaserPower", "Power", 50, 0.1, 100, 0.1, "%"),
+  number("maskLaserSpeed", "Speed", 600, 1, 20000, 1, "mm/min"),
+  number("maskLaserInset", "Pad inset", 0.05, 0, 1, 0.005, "mm"),
+  number("maskLaserSpacing", "Line spacing", 0.05, 0.01, 1, 0.005, "mm"),
+  number("maskLaserPasses", "Passes", 2, 1, 20, 1),
+  number("maskLaserZ", "Focus height", 0, -5, 20, 0.01, "mm"),
+  fill("silkLaserFill", "shapes"),
+  number("silkLaserSpot", "Spot size", 0.1, 0.01, 2, 0.001, "mm"),
+  number("silkLaserPower", "Power", 15, 0.1, 100, 0.1, "%"),
+  number("silkLaserSpeed", "Speed", 1500, 1, 20000, 1, "mm/min"),
+  number("silkLaserSpacing", "Line spacing", 0.05, 0.01, 1, 0.005, "mm"),
+  number("silkLaserPasses", "Passes", 1, 1, 20, 1),
+  number("silkLaserZ", "Focus height", 0, -5, 20, 0.01, "mm"),
   number("mirrorAxis", "Back-side flip axis X", 0, -1000, 1000, 0.01, "mm"),
   {
     id: "zeroStart",
