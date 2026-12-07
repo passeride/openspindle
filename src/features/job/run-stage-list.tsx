@@ -1,4 +1,4 @@
-import { Fragment } from "react"
+import { Fragment, useId } from "react"
 import type { ReactNode } from "react"
 import {
   CircleCheck,
@@ -17,7 +17,12 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { Checkbox } from "@/components/ui/checkbox"
+import { Field, FieldLabel } from "@/components/ui/field"
 import { Spinner } from "@/components/ui/spinner"
+import { setOperationRun, useSkippedOperations } from "@/app/job/run-selection"
+import { isSuppressed } from "@/domain/plate/active"
+import type { Plate } from "@/domain/plate/plate"
 import { AxisLabel, AxisValue } from "@/components/workspace/axis-label"
 import { numberText } from "@/features/device/device-format"
 import { formatMillimetres } from "@/domain/geometry/millimetres"
@@ -74,7 +79,7 @@ import { SaveAsAnchor } from "./save-as-anchor"
 import { inspectionReport } from "./inspection-report"
 import type { RunChecklist } from "./run-checklist"
 import { useReadAnchorsFix } from "@/features/prepare/quick-fix"
-import { runStages } from "./run-stages"
+import { runStages, skippedStage } from "./run-stages"
 import type { OperationStage, StageStatus } from "./run-stages"
 import { StageCard } from "./stage-card"
 import { ToolChangePrompt } from "./tool-change-prompt"
@@ -90,16 +95,50 @@ const STATUS: Record<StageStatus, { label: string; icon: LucideIcon | null }> =
     skipped: { label: "Not run", icon: CircleMinus },
   }
 
+/** Whether Run includes an operation, and the change of it. */
+type Included = {
+  readonly checked: boolean
+  readonly onCheckedChange: (checked: boolean) => void
+}
+
+/** A stage's status, with whether Run includes it before Run. */
+function StageStatusAction({
+  title,
+  label,
+  included,
+}: {
+  title: string
+  label: string
+  included: Included | undefined
+}) {
+  const id = useId()
+  if (!included) return label
+  return (
+    <Field orientation="horizontal">
+      <Checkbox
+        id={id}
+        aria-label={`Run ${title}`}
+        checked={included.checked}
+        onCheckedChange={(checked) => included.onCheckedChange(checked)}
+      />
+      <FieldLabel htmlFor={id}>{label}</FieldLabel>
+    </Field>
+  )
+}
+
 /** A stage that is not the current one: its status, what it does or did, and its results. */
 function StageItem({
   title,
   status,
   description,
+  included,
   children,
 }: {
   title: string
   status: StageStatus
   description?: ReactNode
+  /** Before Run, for an operation: whether Run includes it. */
+  included?: Included
   children?: ReactNode
 }) {
   const { label, icon: Icon } = STATUS[status]
@@ -122,7 +161,9 @@ function StageItem({
           )}
           <span className="truncate">{title}</span>
         </CardTitle>
-        <CardAction className="text-muted-foreground">{label}</CardAction>
+        <CardAction className="text-muted-foreground">
+          <StageStatusAction title={title} label={label} included={included} />
+        </CardAction>
         {description && <CardDescription>{description}</CardDescription>}
       </CardHeader>
       {/* Details that render nothing leave no empty section behind. */}
@@ -563,13 +604,26 @@ function OperationItem({
   tools,
   settings,
   report,
+  included,
 }: {
   stage: OperationStage
   subject: JobSubject
   tools: readonly Tool[]
   settings: OperationSettings | undefined
   report: InspectionReport | null
+  /** Before Run: whether Run includes the operation. */
+  included?: Included
 }) {
+  // An operation Run leaves out is not in the plate it runs, nor in its program.
+  if (stage.status === "skipped" && included)
+    return (
+      <StageItem
+        title={stage.operation.name}
+        status={stage.status}
+        description="Left out of this Run."
+        included={included}
+      />
+    )
   const { description, details } = operationResults(
     stage,
     subject,
@@ -582,6 +636,7 @@ function OperationItem({
       title={stage.operation.name}
       status={stage.status}
       description={description}
+      included={included}
     >
       {details}
     </StageItem>
@@ -709,6 +764,25 @@ function uploadedText(job: JobState): string {
 }
 
 /**
+ * Before Run: every operation the plate machines, in its order, as Run includes it (its stage)
+ * or leaves it out.
+ */
+function chosenStages(
+  plate: Plate,
+  skipped: ReadonlySet<string>,
+  stages: readonly OperationStage[]
+): OperationStage[] {
+  return plate.operations
+    .filter((operation) => !isSuppressed(operation))
+    .map(
+      (operation) =>
+        (!skipped.has(operation.id) &&
+          stages.find((stage) => stage.operation.id === operation.id)) ||
+        skippedStage(operation)
+    )
+}
+
+/**
  * The run as stages, one card each: the checks before Run, the upload, every operation of the
  * plate with what the machine measured in it, and the end. The stage the job is in shows its
  * prompt or progress; the others stay compact. The job's controls are in its toolbar.
@@ -720,6 +794,7 @@ export function RunStageList({
   actions,
   checklist,
   parts,
+  choosable,
 }: {
   view: JobView
   subject: JobSubject | null
@@ -729,8 +804,14 @@ export function RunStageList({
   checklist: RunChecklist
   /** The files the checked program is sent as. */
   parts: number
+  /**
+   * Before Run, the selected plate itself: every operation it machines is listed, each to
+   * include in Run or leave out of it.
+   */
+  choosable: Plate | null
 }) {
   const stages = runStages(view, subject)
+  const skipped = useSkippedOperations()
   const report = inspectionReport(view)
   const settings = useOperationSettings(subject)
   const readAnchors = useReadAnchorsFix(subject?.plate.id ?? null)
@@ -741,7 +822,9 @@ export function RunStageList({
       stages.transfer === "done"
         ? uploadedText(view.job)
         : incompleteTransferText(view.job)
-  const operations = stages.operations
+  const operations = choosable
+    ? chosenStages(choosable, skipped, stages.operations ?? [])
+    : stages.operations
   const current =
     operations?.findIndex(
       (stage) => stage.status === "active" || stage.status === "waiting"
@@ -807,6 +890,15 @@ export function RunStageList({
                 tools={tools}
                 settings={settings?.get(stage.operation.id)}
                 report={report}
+                included={
+                  choosable
+                    ? {
+                        checked: !skipped.has(stage.operation.id),
+                        onCheckedChange: (checked) =>
+                          setOperationRun(stage.operation.id, checked),
+                      }
+                    : undefined
+                }
               />
             )}
           </li>

@@ -88,6 +88,8 @@ export class PartedCompletion implements CompletionTracker {
   private ended: { phase: JobPhase; error: string | null } | null = null
   /** The next part went to a start; until it begins, no other start gets it. */
   private claimed = false
+  /** Followed again after a lost connection: no part after the one playing starts. */
+  private reconnectedPart = false
 
   constructor(program: PreparedProgram, create: PartTracker) {
     this.program = program
@@ -112,7 +114,7 @@ export class PartedCompletion implements CompletionTracker {
 
   /** Between parts, with no start of the next part yet. */
   get awaitingNext(): boolean {
-    return this.between && !this.claimed
+    return this.between && !this.claimed && !this.reconnectedPart
   }
 
   /** The next part's index for one start, or null when no part waits for one. */
@@ -211,7 +213,19 @@ export class PartedCompletion implements CompletionTracker {
           error: `The machine entered ${telemetry.state} before part ${this.index + 2} of ${this.parts.length} started.`,
         }
     } else this.current?.status(telemetry)
+    if (this.between && this.reconnectedPart) this.ended = this.notContinued()
     return this.update
+  }
+
+  /** A part followed again after a lost connection completed: the parts after it never start. */
+  private notContinued() {
+    const next = this.index + 2
+    const count = this.parts.length
+    const rest = next === count ? `part ${count}` : `parts ${next} to ${count}`
+    return {
+      phase: "failed" as const,
+      error: `Part ${this.index + 1} of ${count} completed after the connection was lost and restored. Spinnvill does not start another part after a lost connection, so ${rest} did not run.`,
+    }
   }
 
   line(line: Line, telemetry: Telemetry | null): CompletionUpdate {
@@ -237,6 +251,13 @@ export class PartedCompletion implements CompletionTracker {
       }
     else this.current?.disconnected()
     return this.update
+  }
+
+  /** The machine still plays the part followed when the connection was lost; it is the last. */
+  reconnected() {
+    if (this.between) return
+    this.reconnectedPart = true
+    this.current?.reconnected()
   }
 
   tick(now: number): CompletionUpdate {

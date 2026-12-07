@@ -1,10 +1,18 @@
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import { FieldDescription } from "@/components/ui/field"
 import { Progress } from "@/components/ui/progress"
-import { usePlateIndex } from "@/app/workspace/workspace-context"
 import { plateLabel } from "@/domain/plate/plate"
+import { beginResume } from "@/app/job/resume"
+import {
+  useDispatch,
+  usePlateIndex,
+  useWorkspace,
+} from "@/app/workspace/workspace-context"
+import { ReasonButton } from "@/components/workspace/reason-button"
+import { useFreshTelemetry } from "@/platform/machine"
 import { JobFaults, JobProgressDetails } from "./job-details"
-import { partLabel } from "./job-view"
+import { useJobActions } from "./job-hooks"
+import { partLabel, playedLine } from "./job-view"
 import type {
   JobOutcome,
   JobSubject,
@@ -61,7 +69,7 @@ const OUTCOME_TEXT: Record<JobOutcome, { title: string; description: string }> =
     lost: {
       title: "Connection lost",
       description:
-        "The job may still be running on the machine. Check it before reconnecting.",
+        "The job may still be running on the machine. Once connected again, Spinnvill follows it again if the machine still plays its program.",
     },
   }
 
@@ -114,6 +122,54 @@ export function FinishingStage({ view }: { view: JobViewOf<"finishing"> }) {
   )
 }
 
+/**
+ * Resume…: prepares a resume of a job that ended early, from the last line the machine
+ * reported, and dismisses the job so the Job tab can show it. A job lost with its connection
+ * waits until the machine is connected again and plays nothing.
+ */
+function ResumeJobButton({ view }: { view: JobViewOf<"ended"> }) {
+  const { dismiss } = useJobActions()
+  const dispatch = useDispatch()
+  const telemetry = useFreshTelemetry()
+  const plates = useWorkspace((state) => state.plates)
+  const session = view.session
+  if (!session || view.outcome === "completed") return null
+  const playing = !telemetry || telemetry.job !== null
+  const reason =
+    view.outcome === "lost" && playing
+      ? "Connect the machine again; it may still be playing the job."
+      : null
+  const resume = () => {
+    const reported = view.job.progress?.line ?? null
+    beginResume({
+      plate: session.plate,
+      label: session.label,
+      original: session.compiled,
+      tools: session.tools,
+      outcome: view.outcome,
+      reported,
+      line:
+        playedLine(view.job, session) ??
+        session.compiled.spans.at(0)?.startLine ??
+        1,
+    })
+    if (plates.some((plate) => plate.id === session.plate.id))
+      dispatch({ type: "plate.select", plateId: session.plate.id })
+    dismiss.run()
+  }
+  return (
+    <ReasonButton
+      label="Resume…"
+      reason={reason}
+      variant="outline"
+      disabled={dismiss.pending || session.compiled.mode === "empty"}
+      onClick={resume}
+    >
+      Resume…
+    </ReasonButton>
+  )
+}
+
 export function EndedStage({ view }: { view: JobViewOf<"ended"> }) {
   const text = OUTCOME_TEXT[view.outcome]
   const error = view.job.error
@@ -129,6 +185,7 @@ export function EndedStage({ view }: { view: JobViewOf<"ended"> }) {
       )}
       <JobProgressDetails job={view.job} subject={view.session} />
       <JobFaults job={view.job} />
+      <ResumeJobButton view={view} />
     </StageCard>
   )
 }

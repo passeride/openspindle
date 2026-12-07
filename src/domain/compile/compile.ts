@@ -109,7 +109,7 @@ function rewrite(line: NcLine, toolMap: ReadonlyMap<number, number>): string {
  * end words removed from the operation before would stop them. A tool left in the cut rises
  * out of it still turning. The modes come first, as the retract is in millimetres.
  */
-const boundary = (kit: FixtureKit) => [
+export const boundary = (kit: FixtureKit) => [
   "G21 G90 G17 G94",
   kit.clearanceRetract,
   "M5 M9",
@@ -218,10 +218,23 @@ function parsed(
   )
     return previous
   const program = parseGCode(text, plate.name)
+  const sections = sectionsOf(plate, program, spans, kit)
+  const result = { spans, program, sections, kit }
+  parsedPrograms.set(plate.operations, result)
+  return result
+}
+
+/** The sections of a program combined from a plate's operations, each in its operation's span. */
+function sectionsOf(
+  plate: Plate,
+  program: GCodeProgram,
+  spans: readonly OperationSpan[],
+  kit: FixtureKit
+): CompiledSection[] {
   const operations = new Map(
     plate.operations.map((operation) => [operation.id, operation])
   )
-  const sections: CompiledSection[] = spans.flatMap((span) => {
+  return spans.flatMap((span) => {
     // Keys use the operation's own T numbers: renumbering the table keeps section ids.
     const operation = operations.get(span.operationId)
     const own = new Map(
@@ -240,9 +253,6 @@ function parsed(
       operationId: span.operationId,
     }))
   })
-  const result = { spans, program, sections, kit }
-  parsedPrograms.set(plate.operations, result)
-  return result
 }
 
 /**
@@ -340,7 +350,17 @@ function compileUncached(plate: Plate, tools: readonly Tool[]): CompiledPlate {
   const { program, sections } = parsed(plate, text, spans, kit)
   const unreadable = unreadableLines(plate, program, spans)
   if (unreadable) diagnostics.push(unreadable)
-  const pausePoints: PausePoint[] = [
+  const pausePoints = pausePointsOf(sections, reviewLines, stopLines)
+  return { mode, program, spans, sections, pausePoints, diagnostics }
+}
+
+/** Where a combined program pauses: its pause sections, and the stops before operations. */
+function pausePointsOf(
+  sections: readonly CompiledSection[],
+  reviewLines: ReadonlyMap<number, string>,
+  stopLines: ReadonlyMap<number, string>
+): PausePoint[] {
+  return [
     ...sections
       .filter((section) => section.kind === "pause")
       .map((section): PausePoint => ({
@@ -354,7 +374,34 @@ function compileUncached(plate: Plate, tools: readonly Tool[]): CompiledPlate {
       reason: "stop-before",
     })),
   ].sort((a, b) => a.line - b.line)
-  return { mode, program, spans, sections, pausePoints, diagnostics }
+}
+
+/**
+ * A program combined from a plate's operations some other way than compiling the plate, such
+ * as a resume (`compileResume`): parsed, sectioned and paused as a compiled plate is, from its
+ * text, its operations' spans and the lines that stop before an operation or review a height
+ * map. Never cached, so it leaves the plate's own compiled program as it is.
+ */
+export function assembleCompiled(
+  plate: Plate,
+  text: string,
+  spans: readonly OperationSpan[],
+  stopLines: ReadonlyMap<number, string>,
+  reviewLines: ReadonlyMap<number, string>,
+  diagnostics: readonly Diagnostic[]
+): CompiledPlate {
+  const kit = kitForPlate(plate)
+  const program = parseGCode(text, plate.name)
+  const sections = sectionsOf(plate, program, spans, kit)
+  const unreadable = unreadableLines(plate, program, spans)
+  return {
+    mode: "compose",
+    program,
+    spans,
+    sections,
+    pausePoints: pausePointsOf(sections, reviewLines, stopLines),
+    diagnostics: unreadable ? [...diagnostics, unreadable] : diagnostics,
+  }
 }
 
 /** The library tools a plate's table entries hold, in order; undefined where `tools` has none. */

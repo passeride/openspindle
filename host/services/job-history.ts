@@ -45,6 +45,8 @@ export class JobHistory implements HistoryStore, MachineJournal {
   readonly directory: string
   private queue: Promise<unknown> = Promise.resolve()
   private current: Stored | null = null
+  /** The last job recorded to its end, which a connection found again can take up again. */
+  private ended: Stored | null = null
   private lastAt = 0
   private lastWritten = 0
   private frameAt = 0
@@ -120,6 +122,7 @@ export class JobHistory implements HistoryStore, MachineJournal {
       machine: JSON.stringify(snapshot),
     }
     this.current = record
+    this.ended = null
     this.lastAt = now
     this.lastWritten = 0
     this.frameAt = 0
@@ -156,8 +159,26 @@ export class JobHistory implements HistoryStore, MachineJournal {
     })
   }
   observe(snapshot: MachineSnapshot) {
-    const record = this.current,
-      job = snapshot.job
+    const job = snapshot.job
+    // A job lost with its connection is followed again when the machine still plays it, and
+    // otherwise ends unverified once connected again.
+    if (
+      !this.current &&
+      job &&
+      this.ended?.summary.id === job.id &&
+      this.ended.summary.phase !== job.phase
+    ) {
+      this.current = this.ended
+      this.ended = null
+      if (!isTerminalJobPhase(job.phase)) {
+        this.current.summary.endedAt = null
+        this.current.summary.notes = [
+          ...this.current.summary.notes,
+          "Connected again while the machine still played the program; followed again.",
+        ].slice(-20)
+      }
+    }
+    const record = this.current
     if (!record || !job || record.summary.id !== job.id) return
     const now = Date.now(),
       elapsed = Math.max(0, now - this.lastAt)
@@ -168,13 +189,17 @@ export class JobHistory implements HistoryStore, MachineJournal {
     record.summary.phase = job.phase
     if (isTerminalJobPhase(job.phase)) {
       record.summary.endedAt = job.endedAt ?? now
-      if (["lost", "unverified"].includes(job.phase))
-        record.summary.notes.push(
-          "Machine outcome is unverified; this record does not establish that motion stopped."
-        )
+      const unverified =
+        "Machine outcome is unverified; this record does not establish that motion stopped."
+      if (
+        ["lost", "unverified"].includes(job.phase) &&
+        !record.summary.notes.includes(unverified)
+      )
+        record.summary.notes.push(unverified)
       if (this.latestFrame && now - this.latestFrame.at < 15000)
         this.saveFrame(record, this.latestFrame.jpeg, this.latestFrame.at, true)
       this.current = null
+      this.ended = record
     }
     if (
       changed ||

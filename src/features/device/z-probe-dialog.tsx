@@ -22,7 +22,7 @@ import { useFixtureLibrary } from "@/app/fixtures/fixture-context"
 import { projectPlacement } from "@/app/fixtures/plate-profile"
 import { kitForSetup } from "@/domain/fixtures/catalog"
 import { createPlateSetup } from "@/domain/plate/plate"
-import { compilePlate } from "@/domain/compile/compile"
+import { nextRun } from "@/app/job/resume"
 import { isProbe, probeProfile } from "@/domain/tools/tool"
 import {
   isFresh,
@@ -226,14 +226,16 @@ export function ZProbeDialog({
         "Read the device configuration and anchors to prepare the automatic route."
   }
   if (!reason && draft.job) {
-    const target = workspace.plates.find(
+    // The plate as the job's Run machines it, which its signature is of.
+    const found = workspace.plates.find(
       (plate) => plate.id === draft.job!.plateId
     )
-    if (!target || machine.connection.id !== draft.job.connectionId)
+    const next = found && nextRun(found, workspace.tools)
+    if (!next || machine.connection.id !== draft.job.connectionId)
       reason =
         "The job or device connection changed. Close this guide and press Run again."
     else {
-      const compiled = compilePlate(target, workspace.tools)
+      const { plate: target, compiled } = next
       if (
         zJobSignature(target, compiled, workspace.tools) !== draft.job.signature
       )
@@ -308,10 +310,12 @@ export function ZProbeDialog({
         at: Date.now(),
       }
       const intent = draft.job
-      const target =
+      const found =
         intent &&
         currentWorkspace.plates.find((plate) => plate.id === intent.plateId)
-      const compiled = target && compilePlate(target, currentWorkspace.tools)
+      const next = found ? nextRun(found, currentWorkspace.tools) : null
+      const target = next?.plate
+      const compiled = next?.compiled
       if (
         intent &&
         (!target ||

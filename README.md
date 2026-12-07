@@ -128,6 +128,8 @@ See [Always-on host](docs/always-on-host.md) and [Two cameras and job timelapses
 - Playback of the program as the firmware runs it, timed as the Z1's planner would move it by the machine's own limits, with how long it takes and the depth and width of cut
 - The G-code exactly as the machine receives it, and a glossary of the Z1's codes (**Help › G-code Glossary**)
 - A run checklist, upload read-back and large programs sent in parts
+- Running only some of a plate's operations, such as **Run only this** or **Run from here**, without changing the plate
+- Resuming a job that stopped, failed or lost its connection partway, from the last line the machine reported or a pass or operation earlier, with the bit changed and measured and the height map probed again ([resume](docs/device-jobs.md#resume))
 - Guided probing, inspection reports with JSON/CSV export, repeatability measurements, reviewed measurement-to-setup proposals and bounded physical probe positioning/calibration
 - Guided stock/workholding/origin/tool setup, editable facing with a feeds and speeds assistant, reusable local processes and sampled stock-removal playback
 - The job followed live in the 3D view, with the moves ahead, where the probe touches next and the time left
@@ -181,6 +183,7 @@ Machine behaviour follows the source of [Makera's Z1 firmware](https://github.co
 - tool changes, including the bare `M6` and `M3` lines pcb2gcode writes
 - Stop ending in Alarm
 - programs sent in parts
+- the `progress` reply that finds a job's file again after a lost connection, and connecting again on its own after a Wi-Fi drop
 
 Importing, previewing and saving projects never send anything to the machine. Machining Run lives on the Job tab; the Anchor 1 calibration guide offers explicit temporary tool-setter and bounded-contact runs with progress, tool-change prompts and Stop, without adding project plates. The Device tab explicitly saves firmware configuration and vacuum defaults; startup settings take effect after a separate restart. Work-light preferences can adjust brightness while idle and turn the light off after the configured inactivity period. Controls the machine's state does not allow are refused, and a command whose outcome is unknown is never retried. Stop does not replace the machine's emergency stop.
 

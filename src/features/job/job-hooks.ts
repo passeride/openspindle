@@ -2,6 +2,7 @@ import { useMemo } from "react"
 import { useQueryClient } from "@tanstack/react-query"
 import { toast } from "sonner"
 import { limitsFor, planFor } from "@/app/job/plan-store"
+import { cancelResume, nextRun, resumeRequest } from "@/app/job/resume"
 import {
   programPositionOf,
   simulatedBedOf,
@@ -11,10 +12,10 @@ import {
   plateIndex,
   useWorkspaceStore,
 } from "@/app/workspace/workspace-context"
-import { compilePlate } from "@/domain/compile/compile"
 import type { CompiledPlate } from "@/domain/compile/compile"
 import { kitForPlate } from "@/domain/fixtures/catalog"
 import { plateLabel } from "@/domain/plate/plate"
+import type { Operation } from "@/domain/operations/operation"
 import type { Plate } from "@/domain/plate/plate"
 import { rulesOf } from "@/domain/rules/rules"
 import { runSubjects } from "@/domain/rules/stages"
@@ -56,7 +57,9 @@ import type { ZProbeCompletion } from "./z-probe-job"
 export function useRunChecklist(
   plate: Plate | null,
   compiled: CompiledPlate | null,
-  check: ProgramCheck
+  check: ProgramCheck,
+  // The operations the plate machines that Run leaves out.
+  skipped: readonly Operation[] = []
 ): RunChecklist {
   const snapshot = useMachineSnapshot()
   const diagnostics = usePlateDiagnostics(plate)
@@ -83,6 +86,7 @@ export function useRunChecklist(
   )
   return evaluateRunChecklist({
     plate,
+    skipped,
     compiled,
     diagnostics,
     runFailures,
@@ -244,7 +248,13 @@ export function useRunJob() {
           assists: plate.setup.assists,
           ...(keptTool !== null && { keepTool: true }),
         },
-        { onError: report }
+        {
+          // A resume Run sent is done with: the job it runs is followed from here.
+          onSuccess: () => {
+            if (resumeRequest()?.plate.id === plate.id) cancelResume()
+          },
+          onError: report,
+        }
       )
     }
     // The simulator first takes what the plate positions on its bed, to probe against it.
@@ -280,15 +290,18 @@ export function useRunJob() {
           return
         }
         const fresh = await host.snapshot()
-        const current = workspace.state.plates.find(
+        const found = workspace.state.plates.find(
           (entry) => entry.id === plate.id
         )
+        // What Run sends for the plate (a resume, or the plate as Run machines it), which the
+        // signature is of.
+        const current = found && nextRun(found, workspace.state.tools)
         const t = fresh.telemetry
         if (
           !current ||
           zJobSignature(
-            current,
-            compilePlate(current, workspace.state.tools),
+            current.plate,
+            current.compiled,
             workspace.state.tools
           ) !== signature ||
           signature !== completion.signature ||

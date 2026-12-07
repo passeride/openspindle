@@ -339,3 +339,30 @@ export async function readSwitches(
   session.drainFor(DRAIN_MS)
   return { report: { ...read, at: clock.now() }, before, after }
 }
+
+const PLAYING_FILE_MS = 5000
+
+/**
+ * The path of the file the machine's player plays, by the firmware's read-only query; null when
+ * it plays none or does not say which. Nothing else is sent.
+ */
+export function readPlayingFile(
+  context: OperationContext
+): Promise<string | null> {
+  const { session, adapter } = context
+  const playing = adapter.job.playing
+  if (!playing) return Promise.resolve(null)
+  return session.request(
+    [playing.query],
+    (event) => {
+      if (event.kind !== "line") return "ignored"
+      const reply = playing.reply(event.line.text)
+      return reply ? { done: reply.path } : "ignored"
+    },
+    {
+      timeoutMs: PLAYING_FILE_MS,
+      timeoutMessage: "The machine did not say which file it plays.",
+      signal: context.signal,
+    }
+  )
+}

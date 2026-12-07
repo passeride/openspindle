@@ -5,7 +5,10 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { FieldDescription } from "@/components/ui/field"
 import { AppDialog } from "@/features/shell/app-dialog"
+import { useNavigate } from "@tanstack/react-router"
 import { useHost } from "@/platform/host-context"
+import { beginResume } from "@/app/job/resume"
+import { compilePlate } from "@/domain/compile/compile"
 import { useWorkspaceStore } from "@/app/workspace/workspace-context"
 import { PlateSchema } from "@/domain/plate/plate"
 import { ToolSchema } from "@/domain/tools/tool"
@@ -36,7 +39,14 @@ function Frame({ summary, index }: { summary: HistorySummary; index: number }) {
     </figure>
   )
 }
-function Details({ record }: { record: HistoryRecord }) {
+function Details({
+  record,
+  onResume,
+}: {
+  record: HistoryRecord
+  /** A resume of the run was prepared: the Job tab shows it. */
+  onResume: () => void
+}) {
   const host = useHost(),
     workspace = useWorkspaceStore(),
     client = useQueryClient()
@@ -81,53 +91,98 @@ function Details({ record }: { record: HistoryRecord }) {
     onSuccess: () => client.invalidateQueries({ queryKey: ["history"] }),
     onError: (error) => toast.error(error.message),
   })
+  /** Adds a copy of the run's plate and its tools to the workspace, selected. */
+  function addCopy() {
+    if (!record.snapshot) throw new Error("This run has no full job context.")
+    const context = z
+      .object({
+        schema: z.literal("openspindle-run-context/1"),
+        plate: PlateSchema,
+        tools: z.array(ToolSchema),
+      })
+      .parse(JSON.parse(record.snapshot))
+    const copies = context.tools.map((tool) => ({ ...tool, id: newId() }))
+    const ids = new Map(
+      context.tools.map((tool, index) => [tool.id, copies[index].id])
+    )
+    const plate = {
+      ...context.plate,
+      id: newId(),
+      name: `${context.plate.name || summary.name} (history copy)`,
+      tools: context.plate.tools.map((tool) => ({
+        ...tool,
+        toolId: tool.toolId ? (ids.get(tool.toolId) ?? null) : null,
+      })),
+      notices: [
+        ...context.plate.notices,
+        {
+          id: newId(),
+          createdAt: Date.now(),
+          message:
+            "Historical job copy: verify current workholding, work zero and installed tools before Run.",
+        },
+      ],
+    }
+    const result = workspace.dispatch({
+      type: "batch",
+      commands: [
+        {
+          type: "library.tools",
+          tools: [...workspace.state.tools, ...copies],
+        },
+        { type: "plates.add", plates: [plate], select: true },
+      ],
+    })
+    if (!result.ok) throw new Error(result.error)
+    return { plate, tools: copies }
+  }
   function openCopy() {
     try {
-      if (!record.snapshot) throw new Error("This run has no full job context.")
-      const context = z
-        .object({
-          schema: z.literal("openspindle-run-context/1"),
-          plate: PlateSchema,
-          tools: z.array(ToolSchema),
-        })
-        .parse(JSON.parse(record.snapshot))
-      const copies = context.tools.map((tool) => ({ ...tool, id: newId() }))
-      const ids = new Map(
-        context.tools.map((tool, index) => [tool.id, copies[index].id])
-      )
-      const plate = {
-        ...context.plate,
-        id: newId(),
-        name: `${context.plate.name || summary.name} (history copy)`,
-        tools: context.plate.tools.map((tool) => ({
-          ...tool,
-          toolId: tool.toolId ? (ids.get(tool.toolId) ?? null) : null,
-        })),
-        notices: [
-          ...context.plate.notices,
-          {
-            id: newId(),
-            createdAt: Date.now(),
-            message:
-              "Historical job copy: verify current workholding, work zero and installed tools before Run.",
-          },
-        ],
-      }
-      const result = workspace.dispatch({
-        type: "batch",
-        commands: [
-          {
-            type: "library.tools",
-            tools: [...workspace.state.tools, ...copies],
-          },
-          { type: "plates.add", plates: [plate], select: true },
-        ],
-      })
-      if (!result.ok) throw new Error(result.error)
+      addCopy()
       toast.success("Opened a separate historical job copy.")
     } catch (error) {
       toast.error(
         error instanceof Error ? error.message : "Unable to open history copy."
+      )
+    }
+  }
+  // A run that ended early, or one the app lost track of, can be resumed from a copy.
+  const resumable =
+    !!record.snapshot &&
+    summary.phase !== "completed" &&
+    (summary.endedAt !== null || summary.phase === "interrupted")
+  /**
+   * Resume…: opens a copy of the run's plate, as Open copy does, and prepares its resume on the
+   * Job tab from the last line the machine reported, when the copy compiles to the program the
+   * job ran.
+   */
+  function resume() {
+    try {
+      const copy = addCopy()
+      const original = compilePlate(copy.plate, [
+        ...workspace.state.tools,
+        ...copy.tools,
+      ])
+      if (original.program.source !== record.source)
+        throw new Error(
+          "The copy does not compile to the program this job ran, so it cannot be resumed. Its copy stays open."
+        )
+      const reported =
+        [...record.events].reverse().find((event) => event.line !== null)
+          ?.line ?? null
+      beginResume({
+        plate: copy.plate,
+        label: copy.plate.name,
+        original,
+        tools: copy.tools,
+        outcome: summary.phase,
+        reported,
+        line: reported ?? original.spans.at(0)?.startLine ?? 1,
+      })
+      onResume()
+    } catch (error) {
+      toast.error(
+        error instanceof Error ? error.message : "Unable to resume this job."
       )
     }
   }
@@ -174,6 +229,9 @@ function Details({ record }: { record: HistoryRecord }) {
         >
           Open copy
         </Button>
+        <Button variant="outline" onClick={resume} disabled={!resumable}>
+          Resume…
+        </Button>
         <Button
           variant="outline"
           onClick={() => setShowFrames(!showFrames)}
@@ -218,6 +276,7 @@ function Details({ record }: { record: HistoryRecord }) {
 }
 export function HistoryDialog({ onClose }: { onClose: () => void }) {
   const host = useHost()
+  const navigate = useNavigate()
   const [selected, setSelected] = useState<string | null>(null)
   const jobs = useQuery({
     queryKey: ["history"],
@@ -257,7 +316,16 @@ export function HistoryDialog({ onClose }: { onClose: () => void }) {
         </div>
         {selected &&
           jobs.data?.some((j) => j.id === selected) &&
-          record.data && <Details key={selected} record={record.data} />}
+          record.data && (
+            <Details
+              key={selected}
+              record={record.data}
+              onResume={() => {
+                onClose()
+                void navigate({ to: "/job" })
+              }}
+            />
+          )}
         {record.error && (
           <FieldDescription>{record.error.message}</FieldDescription>
         )}
