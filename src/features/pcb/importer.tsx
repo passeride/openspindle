@@ -189,6 +189,9 @@ export function ImporterView({
       <FieldDescription>{target}</FieldDescription>
       <div
         className="flex flex-col items-center gap-3 rounded-lg border border-dashed px-4 py-6"
+        // The workspace's own drop overlay stays hidden over this zone, which takes the files.
+        onDragEnter={(event) => event.stopPropagation()}
+        onDragLeave={(event) => event.stopPropagation()}
         onDragOver={(event) => {
           event.preventDefault()
           event.stopPropagation()
