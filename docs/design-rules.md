@@ -15,8 +15,10 @@ The design rules are the rules a project sets: the move rules and the program ru
 | Max cut depth                 | `max-cut-depth`                 | A cut reaching further below the stock top than the limit, in total (not per pass)                   | 3 mm, warning        |
 | Max depth under the stock     | `max-depth-under-stock`         | A cut reaching further below the stock bottom than the limit, into what the stock lies on            | 0.3 mm, warning      |
 | Spindle stopped while cutting | `spindle-stopped-while-cutting` | A cutting move while the spindle is stopped (`M5`, or no `M3`/`M4` yet), or turns without a speed    | warning              |
-| Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning        |
-| Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                   | error          |
+| Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning              |
+| Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                  | error                |
+
+A [Dowel holes](dowel-holes.md) operation is meant to cut through the stock into the spoilboard: its cuts down to its own depth under the stock break neither Max cut depth nor Max depth under the stock, as its own checks keep that depth within the spoilboard.
 
 Limits are from 1 to 100,000 mm/min for feeds and from 0 to 1,000 mm for depths. Feeds are the feeds the moves run at, `M220` overrides included.
 
@@ -24,6 +26,17 @@ The fixed tool setter clearance is available for Makera Z1 plates. Its Design Ru
 configure the cylinder's X and Y from Anchor 1, bottom Z, radius and height. The default is an
 error; changing it to a warning allows Run to continue, and Ignore disables the check. When the
 rule finds a move, the cylinder is shown in the 3D view with the affected program line.
+
+## Stock placement rules
+
+These check where the plate's stock is, not its moves, so they apply whatever the program does. They are set with the move rules, and **Show** marks the place in the 3D view.
+
+| Rule                           | Id                           | Machine   | What breaks it                                                                                              | Default |
+| ------------------------------ | ---------------------------- | --------- | ----------------------------------------------------------------------------------------------------------- | ------- |
+| Stock over the tool setter     | `stock-over-tool-setter`     | Makera Z1 | The stock's footprint, widened by **Margin** (1 mm), reaches the fixed tool setter's cylinder               | error   |
+| Stock overhangs the vacuum bed | `stock-overhangs-vacuum-bed` | any       | A stock lying on a vacuum bed fixture reaches more than 0.5 mm past the edges of its top (its bounding box) | warning |
+
+The tool setter is the cylinder **Fixed tool setter clearance** configures (back right on the Z1, where the vacuum bed has its corner cut out). A stock over it is a blank that cannot sit there, and would block every tool measurement: usually a stock entered larger than the real blank, or placed wrongly. Enter the blank's real size or move it.
 
 ## Program rules
 

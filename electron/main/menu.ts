@@ -114,6 +114,10 @@ export function buildApplicationMenu(
     label: "Tool Library…",
     click: () => bus.emit("tools.manage"),
   }
+  const laserMaterials: MenuItemConstructorOptions = {
+    label: "Laser Materials…",
+    click: () => bus.emit("laserMaterials.manage"),
+  }
   const appMenu: MenuItemConstructorOptions[] = isMac
     ? [
         {
@@ -125,6 +129,7 @@ export function buildApplicationMenu(
             settings,
             models,
             tools,
+            laserMaterials,
             { type: "separator" },
             { role: "services" },
             { type: "separator" },
@@ -144,6 +149,7 @@ export function buildApplicationMenu(
         settings,
         models,
         tools,
+        laserMaterials,
         { type: "separator" },
         { role: "quit" },
       ]

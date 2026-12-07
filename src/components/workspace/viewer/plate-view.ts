@@ -32,6 +32,7 @@ import {
 } from "@/lib/three-assets"
 import type { Stock } from "@/domain/stock/stock"
 import type {
+  ViewerPinSet,
   ViewerPlate,
   ViewerProblem,
 } from "@/components/workspace/viewer/viewer-input"
@@ -178,6 +179,7 @@ const PRESENTATION_EQUALITY: FieldEquality<PlatePresentation> = {
     a === b || (!!a && !!b && a.every((value, index) => value === b[index])),
   hiddenFixtures: sameIds,
   ghosts: sameGhosts,
+  dimmed: Object.is,
   liveTool: (a, b) =>
     a === b ||
     (!!a &&
@@ -198,6 +200,85 @@ export type PlateViewContext = {
 
 function boundsCenter({ min, max }: ViewerBounds): Point3 {
   return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
+}
+
+/** How see-through a pin's keep-out zone is drawn. */
+const KEEP_OUT_OPACITY = 0.12
+
+/** A cylinder standing on the bed's Z: three.js's cylinders stand along Y. */
+function standingCylinder(
+  radius: number,
+  bottom: number,
+  top: number,
+  material: THREE.Material,
+  openEnded = false
+) {
+  const height = Math.max(top - bottom, 0.01)
+  const geometry = new THREE.CylinderGeometry(
+    radius,
+    radius,
+    height,
+    32,
+    1,
+    openEnded
+  )
+  geometry.rotateX(Math.PI / 2)
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.position.z = bottom + height / 2
+  return mesh
+}
+
+/**
+ * A plate's dowel pins as fixtures stand: each a steel cylinder from the spoilboard, through the
+ * stock, to its height above it, so neither of its ends lies in the stock's top; round it, its
+ * keep-out, faint and open at both ends, so it shares no face with the stock.
+ */
+function pinObjects(set: ViewerPinSet): THREE.Group {
+  const group = new THREE.Group()
+  group.userData.pinSet = set.id
+  for (const pin of set.pins) {
+    const steel = surfaceDepth(
+      new THREE.MeshStandardMaterial({
+        color: "#c3c8ce",
+        metalness: 0.6,
+        roughness: 0.35,
+      }),
+      "fixture"
+    )
+    const body = standingCylinder(
+      pin.radius,
+      pin.bottom[2],
+      pin.bottom[2] + pin.height,
+      steel
+    )
+    const zone = standingCylinder(
+      pin.keepOut.radius,
+      pin.keepOut.bottom,
+      pin.keepOut.top,
+      new THREE.MeshBasicMaterial({
+        color: "#f59e0b",
+        transparent: true,
+        opacity: KEEP_OUT_OPACITY,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+      true
+    )
+    for (const mesh of [body, zone]) {
+      mesh.position.x = pin.bottom[0]
+      mesh.position.y = pin.bottom[1]
+      group.add(mesh)
+    }
+  }
+  return group
+}
+
+/** The program line a frame of playback is at; null without one, which shows the whole program. */
+function frameLine(frame: PathPresentation["frame"]): number | null {
+  if (!frame) return null
+  return frame.source === "preview"
+    ? frame.line
+    : frame.index.plan.line[frame.move]
 }
 
 function replaceChildren(group: THREE.Group, children: THREE.Object3D[]) {
@@ -589,6 +670,8 @@ export class PlateView {
   private readonly bed = new THREE.Group()
   private readonly toolSetter = new THREE.Group()
   private readonly fixtures = new THREE.Group()
+  /** The plate's standing dowel pins, a group per Dowel holes operation. */
+  private readonly pins = new THREE.Group()
   private fixtureMaterials: THREE.Material[] = []
   /** Placeholder boxes are this view's own; model clones share their templates' geometry. */
   private fixtureGeometries: THREE.BufferGeometry[] = []
@@ -666,6 +749,7 @@ export class PlateView {
       this.bed,
       this.toolSetter,
       this.fixtures,
+      this.pins,
       this.stock,
       this.reference,
       this.path.group,
@@ -851,6 +935,7 @@ export class PlateView {
     }
     this.stock.position.set(0, 0, 0)
     replaceChildren(this.stock, stockObjects(plate))
+    replaceChildren(this.pins, (plate.pins ?? []).map(pinObjects))
     this.drawnRemoval = null
     const anchors = anchorMarkers(plate)
     replaceChildren(
@@ -1036,6 +1121,18 @@ export class PlateView {
     this.stock.visible = presentation.showStock
     for (const [id, group] of this.fixtureGroups)
       group.visible = !presentation.hiddenFixtures.includes(id)
+    // Pins put in during the program stand from the stop that installs them on.
+    this.pins.visible = layers.fixtures
+    const line = frameLine(presentation.frame)
+    for (const group of this.pins.children) {
+      const set = this.current.pins?.find(
+        ({ id }) => id === group.userData.pinSet
+      )
+      group.visible =
+        !!set &&
+        !presentation.hiddenFixtures.includes(set.id) &&
+        (set.fromLine === null || line === null || line >= set.fromLine)
+    }
     this.path.present(presentation)
     this.problems.show(presentation.problems, presentation.shownProblem)
     const { machineOrigin } = presentation

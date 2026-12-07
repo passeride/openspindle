@@ -10,9 +10,10 @@ import { usePrepareSelection } from "./use-prepare-selection"
 /**
  * Adds an empty plate after the others and selects it: the default stock, on the selected
  * fixture profile. The empty plate a new project starts with stays beside it, as a plate of the
- * user's own, rather than being replaced.
+ * user's own, rather than being replaced. `stay` keeps the page open rather than showing the plate
+ * in Prepare.
  */
-export function useAddPlate() {
+export function useAddPlate({ stay = false }: { stay?: boolean } = {}) {
   const workspace = useWorkspaceStore()
   const fixtures = useFixtureLibraryStore()
   const context = useImportContext()
@@ -39,6 +40,6 @@ export function useAddPlate() {
       toast.error(result.error)
       return
     }
-    selection.selectPlate(plate.id)
+    if (!stay) selection.selectPlate(plate.id)
   }
 }

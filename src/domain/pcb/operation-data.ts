@@ -1,7 +1,8 @@
 import { z } from "zod"
 import { FileLinkSchema } from "../file-link"
+import { LaserMaterialRefSchema } from "../laser/laser-material"
 import type { FileLink } from "../file-link"
-import { operationKind, operationKindLabel } from "./operation-settings"
+import { operationTitle } from "./operation-settings"
 
 /** The source and recipe kept by a PCB operation, including its last generated recipe. */
 export const PCBOperationDataSchema = z.object({
@@ -19,6 +20,8 @@ export const PCBOperationDataSchema = z.object({
     .optional(),
   toolId: z.string(),
   presetId: z.string(),
+  /** The laser material a laser layer's settings were taken from (`LaserMaterialRef`). */
+  laserMaterial: LaserMaterialRefSchema.optional(),
   generationError: z.string().optional(),
 })
 export type PCBOperationData = z.infer<typeof PCBOperationDataSchema>
@@ -57,9 +60,16 @@ export function newData(
 export const dataBytes = (json: unknown) =>
   new TextEncoder().encode(JSON.stringify(json)).byteLength
 
-/** The file and what the operation is, such as "board.drl · Mill drill". */
+/** What the operation does, then its file, such as "Holes (PTH) · board-PTH.drl". */
 export const operationName = (data: PCBOperationData) =>
-  `${data.file.name} · ${operationKindLabel(operationKind(data))}`.slice(0, 180)
+  `${operationTitle(data)} · ${data.file.name}`.slice(0, 180)
+
+/**
+ * Whether an operation's name is one the app gave it from its file: "Back copper · board-B_Cu.gbr",
+ * or "board-B_Cu.gbr · Back" as earlier versions named it. A name the user gave stays as it is.
+ */
+export const isFileName = (name: string, data: PCBOperationData) =>
+  name === operationName(data) || name.startsWith(`${data.file.name} · `)
 
 /** JSON with sorted keys, so equal data always gives the same text. */
 export function stableJson(value: unknown): string {

@@ -4,6 +4,7 @@ import { useStoredAnchorsSync } from "@/app/fixtures/use-stored-anchors-sync"
 import { useMachineOriginSync } from "@/app/workspace/use-machine-origin-sync"
 import { SectionErrorPlacement } from "@/features/error-report/error-fallback"
 import { JobIndicator } from "@/features/job/job-indicator"
+import { usePcbProgressSync } from "@/features/pcb/tab/use-pcb-progress-sync"
 import { FileDropZone } from "@/features/shell/file-drop-zone"
 import { WorkspaceTabs } from "@/features/shell/workspace-tabs"
 import { ProjectWindowTitle } from "@/features/project/project-window-title"
@@ -24,6 +25,7 @@ function WorkspaceLayout() {
   useDeviceProfileSync()
   useStoredAnchorsSync()
   useMachineOriginSync()
+  usePcbProgressSync()
   useToolPictures()
   const guideOpen = isGuideDialog(useOpenDialog())
   return (

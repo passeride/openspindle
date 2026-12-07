@@ -33,6 +33,7 @@ import { StockDialog } from "@/features/prepare/stock/stock-dialog"
 import { AddFixtureDialog } from "@/features/prepare/fixtures/add-fixture-dialog"
 import { SettingsDialog } from "@/features/settings/settings-dialog"
 import { WorkspaceToolLibrary } from "@/features/tool-library"
+import { LaserMaterialsDialog } from "@/features/laser-materials/laser-materials-dialog"
 import { WorkspaceSettingsDialog } from "@/features/workspace-settings/workspace-settings-dialog"
 import { AppDialog, GuidePanelContext } from "./app-dialog"
 import {
@@ -123,6 +124,14 @@ function OpenDialog({ dialog }: { dialog: WorkspaceDialog }) {
       return <StockDialog plateId={dialog.plateId} onClose={closeDialog} />
     case "add-fixture":
       return <AddFixtureDialog plateId={dialog.plateId} onClose={closeDialog} />
+    case "laser-materials": {
+      const { back } = dialog
+      return (
+        <LaserMaterialsDialog
+          onClose={() => (back ? openDialog(back) : closeDialog())}
+        />
+      )
+    }
     case "tools":
       return (
         <WorkspaceToolLibrary

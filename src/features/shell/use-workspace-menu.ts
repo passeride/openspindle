@@ -112,6 +112,9 @@ export function useWorkspaceMenu() {
       case "tools.manage":
         openDialog({ kind: "tools" })
         return
+      case "laserMaterials.manage":
+        openDialog({ kind: "laser-materials" })
+        return
       case "glossary.open":
         openDialog({ kind: "gcode-glossary" })
         return

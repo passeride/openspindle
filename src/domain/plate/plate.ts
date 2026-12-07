@@ -34,6 +34,7 @@ import type {
 import { StockSchema } from "@/domain/stock/stock"
 import type { Stock } from "@/domain/stock/stock"
 import { OperationSchema } from "../operations/operation"
+import { PcbProgressSchema } from "../pcb/progress"
 import type { Operation } from "../operations/operation"
 import {
   EntityIdSchema,
@@ -245,6 +246,8 @@ export const PlateSchema = z
     groups: z.array(GroupSchema).max(500),
     notices: z.array(PlateNoticeSchema).max(NOTICE_LIMIT),
     example: z.boolean(),
+    /** The PCB tab's steps done on the plate's board; absent while none is. */
+    pcbProgress: PcbProgressSchema.optional(),
   })
   .superRefine((plate, context) => {
     for (const issue of plateIssues(plate))

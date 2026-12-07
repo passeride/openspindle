@@ -6,7 +6,7 @@
     "Named every tool by style and size in its source unit; the vendor's description is kept as vendor-description.",
     "Set each catalog's vendor name, took SpeTool product IDs from the catalog numbers in their descriptions and moved coatings from names to coating.",
     "Removed float noise from geometry (1.499999999999994 became 1.5) and merged records that describe the same tool, such as SpeTool single tools and five-packs or a Genmitsu bit in several kits; a merged tool keeps every product ID and preset (mergedDuplicates).",
-    "Corrected the dimensions that contradict the vendors' own product pages or descriptions (corrections); presets, holders, shafts and source units are otherwise unchanged.",
+    "Corrected the dimensions and presets that contradict the vendors' own product pages, descriptions or published speeds and feeds (corrections); presets, holders, shafts and source units are otherwise unchanged.",
     "Typed the Makera, Genmitsu and SpeTool engraving bits, which their Fusion libraries type as chamfer mills (Fusion has no engraving type), as Spinnvill's engraving type, with their tip diameter as the diameter (DC) as that type has it; their shank, taper angle and tip are unchanged. V-bits and chamfer mills stay chamfer mills.",
     "Expressions are inert source metadata and were never evaluated; description, product ID and vendor expressions follow the tidied values.",
     "Converted the transcribed Dreanique TRS dimension tables to Fusion thread mills; each item code is checked against its pitch, cutting diameter and shank cells.",
@@ -23,7 +23,8 @@
     "Translated SpeTool's Chinese preset name 默认预设 (default preset) to Default, as its other default presets are named.",
     "The Makera Wired Probe 2.0's dimensions in makera-probe.json, and its model public/models/makera-wired-probe-2.glb (scripts/wired-probe.mjs), are estimated from Makera's product photos, scaled by the known diameters of its shank adapters; they are not measured.",
     "The Makera 3D Probe's dimensions in makera-probe.json, and its model public/models/makera-3d-probe.glb (scripts/3d-probe.mjs), are estimated from Makera's product photos of the Makera 3D Wired Probe, scaled by its 1/8″ shank; its Ø2 mm ruby ball, the Ø3 mm base of its M2 stylus and its USB-C port agree with that scale. They are not measured. The model leaves the cable out, as the probe is drawn without it. Its post-processor number, 9999, is the tool number the Z1 firmware gives the 3D probe (ATCHandler.cpp).",
-    "Added Makera 3D Probe Rod as a separate conductive XYZ probe in makera-probe.json, based on https://wiki.makera.com/en/Z1/QuickStart. Its contact diameter, shank diameter and length are not published there and remain unknown; the user enters actual contact diameter before use and obtains fitted length from the tool setter. No physical compatibility or accuracy test is implied."
+    "Added Makera 3D Probe Rod as a separate conductive XYZ probe in makera-probe.json, based on https://wiki.makera.com/en/Z1/QuickStart. Its contact diameter, shank diameter and length are not published there and remain unknown; the user enters actual contact diameter before use and obtains fitted length from the tool setter. No physical compatibility or accuracy test is implied.",
+    "Added the Makera Z1 Laser Module as a laser in makera-laser.json, from https://www.makera.com/products/makera-z1-laser-module: 5 W, 450 nm. Makera publishes no spot size, dimensions or model, so its diameter (the spot size) and geometry are unknown and it is drawn without a model. Its post-processor number, 8888, is the tool number the Z1 firmware changes to when it enters laser mode (M321 runs M6 T8888, Laser.cpp)."
   ],
   "sourceRepository": "https://github.com/MakeraInc/CarveraProfiles",
   "sourceRevision": "de08a657bdc9c230a094dbdba792acd70bfcdf32",
@@ -280,6 +281,19 @@
         "f_n": 0.09521428571428571
       },
       "evidence": "SpeTool's W04801 preset plunges at 13333 mm/min, over three times its 4000 mm/min cutting feed. Its ramp feed is 1333 mm/min, and W04802's preset plunges at its ramp feed, a third of its cutting feed, so 13333 has one 3 too many; the feed per revolution follows the plunge feed. The Dreanique W2B-R3.0-L24, the same tool, takes the corrected preset."
+    },
+    {
+      "guid": "08b65e1e-bedb-4b1c-8e6f-a3129392cb16",
+      "vendorDescription": "UV Solder Mask Removal Tool",
+      "preset": {
+        "n": 6000,
+        "n_ramp": 6000,
+        "tool_spindleSpeed": "6000 rpm",
+        "v_c": 37.69911184307752,
+        "f_n": 0.03333333333333333,
+        "f_z": 0.06666666666666667
+      },
+      "evidence": "Makera's speeds and feeds (https://wiki.makera.com/en/speeds-and-feeds) give the 0.3mm*30° Solder Mask Removal tool RPM 6000, Feed 400, Plunge 200 and DOC 0.2 on PCB; the Fusion library's PCB preset turns it at 8000 rpm. The feeds per tooth and revolution and the surface speed follow the spindle speed; feed, plunge and stepdown are unchanged."
     }
   ]
 }

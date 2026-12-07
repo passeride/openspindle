@@ -1,10 +1,17 @@
 import { useLocation, useNavigate } from "@tanstack/react-router"
-import { Cpu, Layers, Layers3, Play, Waves } from "lucide-react"
+import { CircuitBoard, Cpu, Layers, Layers3, Play, Waves } from "lucide-react"
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { isJobActive } from "@/machine/contract"
 import { useMachineSnapshot } from "@/platform/machine"
 
-const SECTIONS = ["prepare", "patterns", "facing", "job", "device"] as const
+const SECTIONS = [
+  "prepare",
+  "patterns",
+  "facing",
+  "pcb",
+  "job",
+  "device",
+] as const
 type Section = (typeof SECTIONS)[number]
 
 const isSection = (value: unknown): value is Section =>
@@ -56,6 +63,14 @@ export function WorkspaceTabs() {
         >
           <Layers />
           <span className="sr-only @[360px]:not-sr-only">Facing</span>
+        </TabsTrigger>
+        <TabsTrigger
+          value="pcb"
+          title="PCB"
+          className="min-w-0 px-0 @[360px]:px-2"
+        >
+          <CircuitBoard />
+          <span className="sr-only @[360px]:not-sr-only">PCB</span>
         </TabsTrigger>
         <TabsTrigger
           value="job"

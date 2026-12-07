@@ -1,4 +1,7 @@
 import { createDefaultStockLibrary } from "@/domain/stock/catalog"
+import { FIXTURE_KITS } from "@/domain/fixtures/catalog"
+import { seededMaterials } from "@/domain/laser/laser-material"
+import type { LaserMaterialSeed } from "@/domain/laser/laser-material"
 import { loadStarterTools } from "@/app/tools/tool-catalog-store"
 import { createPlate, createPlateSetup } from "@/domain/plate/plate"
 import type { Plate, PlateSetup } from "@/domain/plate/plate"
@@ -81,7 +84,25 @@ export function targetPlate(
   )
 }
 
-/** The catalogs' starter tools and the bundled stock library, until the user has their own. */
+/**
+ * The laser materials the machines' kits offer (`MachineLaser.materials`): the vendors' reference
+ * settings and those found on the machines, each once.
+ */
+export function referenceLaserMaterials(): LaserMaterialSeed[] {
+  const seen = new Set<string>()
+  return FIXTURE_KITS.flatMap((kit) => kit.laser?.materials ?? []).filter(
+    (material) => {
+      if (seen.has(material.id)) return false
+      seen.add(material.id)
+      return true
+    }
+  )
+}
+
+/**
+ * The catalogs' starter tools, the bundled stock library and the kits' reference laser materials,
+ * until the user has their own.
+ */
 export async function loadDefaultLibrary(): Promise<WorkspaceLibrary> {
   // A broken catalog asset must not stop the app; the tool library reports it.
   const tools = await loadStarterTools().catch(() => [])
@@ -91,6 +112,7 @@ export async function loadDefaultLibrary(): Promise<WorkspaceLibrary> {
     stocks,
     defaultToolId: tools.at(0)?.id ?? null,
     defaultStockId: stocks.at(0)?.id ?? null,
+    laserMaterials: seededMaterials(referenceLaserMaterials(), tools),
   }
 }
 

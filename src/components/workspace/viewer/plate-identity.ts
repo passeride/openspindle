@@ -113,6 +113,8 @@ const PLATE_EQUALITY: FieldEquality<ViewerPlate> = {
       a.position[1] === b.position[1]
   ),
   anchorSetup: Object.is,
+  // Derived per plate: equal pins are equal by value.
+  pins: (a, b) => a === b || JSON.stringify(a) === JSON.stringify(b),
   fixtures: Object.is,
   deviceId: Object.is,
   toolSetter: (a, b) =>

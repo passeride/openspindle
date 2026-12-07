@@ -42,6 +42,7 @@ import { DeviceAnchors } from "./device-anchors"
 import { DeviceBedSetup } from "./device-bed-setup"
 import { useProbeAnchor } from "./use-probe-anchor"
 import { DeviceFixtures } from "./device-fixtures"
+import { DeviceDowelPositions } from "./device-dowel-positions"
 import { DeviceConfigurationCard } from "./device-configuration"
 import { DevicePanel } from "./device-panel"
 import { HeightMapCard } from "./height-map"
@@ -114,6 +115,13 @@ export function DevicePage() {
             ? "The machine's position is not known."
             : "Connect this device to take where it is.",
         }
+  // Where the machine is, from its reported position, to keep as a dowel pin position.
+  let currentOnMachine: { position: AnchorXY } | { reason: string } = {
+    reason: "Connect this device to take where it is.",
+  }
+  if (shownConnected && current) currentOnMachine = { position: current }
+  else if (shownConnected)
+    currentOnMachine = { reason: "The machine's position is not known." }
   const entry = machine.availability.writeAnchors
   const device = machine.connection.device
   const read = machine.anchors.value
@@ -274,6 +282,16 @@ export function DevicePage() {
                 fixtures.setBedSetupAnchors(bedSetup.id, anchors)
                 follow()
               }}
+            />
+            <DeviceDowelPositions
+              positions={profile.dowelPositions ?? []}
+              current={currentOnMachine}
+              onChange={
+                available
+                  ? (positions) =>
+                      fixtures.setDowelPositions(selectedId, positions)
+                  : null
+              }
             />
             <DeviceFixtures selectedId={selectedId} bedSetupId={bedSetup.id} />
           </>

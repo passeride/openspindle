@@ -1,6 +1,6 @@
 {
   "catalogs": [
-    { "id": "makera", "name": "Makera", "files": ["makera.json", "makera-probe.json"] },
+    { "id": "makera", "name": "Makera", "files": ["makera.json", "makera-probe.json", "makera-laser.json"] },
     { "id": "genmitsu", "name": "Genmitsu", "files": ["genmitsu.json"] },
     { "id": "spetool", "name": "SpeTool", "files": ["spetool.json"] },
     { "id": "dreanique", "name": "Dreanique", "files": ["dreanique.json"] },

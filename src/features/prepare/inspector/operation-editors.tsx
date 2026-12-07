@@ -39,6 +39,9 @@ import { OutlineSettings } from "@/features/probing/outline-settings"
 import { TouchOffSettings } from "@/features/probing/touch-off-settings"
 import { useFusionUpdate } from "@/features/fusion360/use-fusion-update"
 import { EditorView } from "@/features/pcb/editor"
+import { DowelHolesEditor } from "@/features/dowels/dowel-holes-editor"
+import { LaserGridSettings } from "@/features/laser/laser-grid-settings"
+import { LaserGridResult } from "@/features/laser/laser-grid-result"
 import { OriginSettings } from "@/features/probing/origin-settings"
 import type { WorkAreaFit } from "@/features/probing/probing-form"
 import { openDialog } from "@/features/shell/dialogs"
@@ -385,6 +388,21 @@ function TaskEditor({
   }
 }
 
+function LaserGridEditor({ plate, operation }: EditorProps<"laser-grid">) {
+  const update = useSourceUpdate(plate, operation.id, operation.revision)
+  const { source } = operation
+  return (
+    <>
+      <LaserGridSettings
+        key={operation.id}
+        value={source.params}
+        onChange={(params) => update({ ...source, params })}
+      />
+      <LaserGridResult plate={plate} operation={operation} />
+    </>
+  )
+}
+
 function PatternNavigate({ operationId }: { operationId: string }) {
   const navigate = useNavigate()
   return (
@@ -425,6 +443,10 @@ export function OperationEditor({
           Edit facing and cutting data
         </Link>
       )
+    case "dowel-holes":
+      return (
+        <DowelHolesEditor plate={plate} operation={{ ...operation, source }} />
+      )
     case "file":
       return <FileEditor plate={plate} operation={{ ...operation, source }} />
     case "pcb":
@@ -439,6 +461,10 @@ export function OperationEditor({
     case "probing":
       return (
         <ProbingEditor plate={plate} operation={{ ...operation, source }} />
+      )
+    case "laser-grid":
+      return (
+        <LaserGridEditor plate={plate} operation={{ ...operation, source }} />
       )
   }
 }

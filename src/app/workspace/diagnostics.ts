@@ -43,6 +43,7 @@ export function plateDiagnostics(
       plate: machined,
       kit,
       compiled,
+      tools: context.tools,
     })
   )
   const run = { machine: kit.id }

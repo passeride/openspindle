@@ -12,6 +12,7 @@ export const MenuCommandSchema = z.enum([
   "fusion.import",
   "models.manage",
   "tools.manage",
+  "laserMaterials.manage",
   "settings.open",
   /** Help › G-code Glossary. */
   "glossary.open",

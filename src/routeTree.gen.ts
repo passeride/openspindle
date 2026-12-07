@@ -15,6 +15,7 @@ import { Route as WorkspaceDeviceRouteImport } from './routes/_workspace/device'
 import { Route as WorkspaceFacingRouteImport } from './routes/_workspace/facing'
 import { Route as WorkspaceJobRouteImport } from './routes/_workspace/job'
 import { Route as WorkspacePatternsRouteImport } from './routes/_workspace/patterns'
+import { Route as WorkspacePcbRouteImport } from './routes/_workspace/pcb'
 import { Route as WorkspacePrepareRouteImport } from './routes/_workspace/prepare'
 
 const IndexRoute = IndexRouteImport.update({
@@ -46,6 +47,11 @@ const WorkspacePatternsRoute = WorkspacePatternsRouteImport.update({
   path: '/patterns',
   getParentRoute: () => WorkspaceRoute,
 } as any)
+const WorkspacePcbRoute = WorkspacePcbRouteImport.update({
+  id: '/pcb',
+  path: '/pcb',
+  getParentRoute: () => WorkspaceRoute,
+} as any)
 const WorkspacePrepareRoute = WorkspacePrepareRouteImport.update({
   id: '/prepare',
   path: '/prepare',
@@ -58,6 +64,7 @@ export interface FileRoutesByFullPath {
   '/facing': typeof WorkspaceFacingRoute
   '/job': typeof WorkspaceJobRoute
   '/patterns': typeof WorkspacePatternsRoute
+  '/pcb': typeof WorkspacePcbRoute
   '/prepare': typeof WorkspacePrepareRoute
 }
 export interface FileRoutesByTo {
@@ -66,6 +73,7 @@ export interface FileRoutesByTo {
   '/facing': typeof WorkspaceFacingRoute
   '/job': typeof WorkspaceJobRoute
   '/patterns': typeof WorkspacePatternsRoute
+  '/pcb': typeof WorkspacePcbRoute
   '/prepare': typeof WorkspacePrepareRoute
 }
 export interface FileRoutesById {
@@ -76,13 +84,15 @@ export interface FileRoutesById {
   '/_workspace/facing': typeof WorkspaceFacingRoute
   '/_workspace/job': typeof WorkspaceJobRoute
   '/_workspace/patterns': typeof WorkspacePatternsRoute
+  '/_workspace/pcb': typeof WorkspacePcbRoute
   '/_workspace/prepare': typeof WorkspacePrepareRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/' | '/device' | '/facing' | '/job' | '/patterns' | '/prepare'
+  fullPaths:
+    '/' | '/device' | '/facing' | '/job' | '/patterns' | '/pcb' | '/prepare'
   fileRoutesByTo: FileRoutesByTo
-  to: '/' | '/device' | '/facing' | '/job' | '/patterns' | '/prepare'
+  to: '/' | '/device' | '/facing' | '/job' | '/patterns' | '/pcb' | '/prepare'
   id:
     | '__root__'
     | '/'
@@ -91,6 +101,7 @@ export interface FileRouteTypes {
     | '/_workspace/facing'
     | '/_workspace/job'
     | '/_workspace/patterns'
+    | '/_workspace/pcb'
     | '/_workspace/prepare'
   fileRoutesById: FileRoutesById
 }
@@ -143,6 +154,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof WorkspacePatternsRouteImport
       parentRoute: typeof WorkspaceRoute
     }
+    '/_workspace/pcb': {
+      id: '/_workspace/pcb'
+      path: '/pcb'
+      fullPath: '/pcb'
+      preLoaderRoute: typeof WorkspacePcbRouteImport
+      parentRoute: typeof WorkspaceRoute
+    }
     '/_workspace/prepare': {
       id: '/_workspace/prepare'
       path: '/prepare'
@@ -158,6 +176,7 @@ interface WorkspaceRouteChildren {
   WorkspaceFacingRoute: typeof WorkspaceFacingRoute
   WorkspaceJobRoute: typeof WorkspaceJobRoute
   WorkspacePatternsRoute: typeof WorkspacePatternsRoute
+  WorkspacePcbRoute: typeof WorkspacePcbRoute
   WorkspacePrepareRoute: typeof WorkspacePrepareRoute
 }
 
@@ -166,6 +185,7 @@ const WorkspaceRouteChildren: WorkspaceRouteChildren = {
   WorkspaceFacingRoute: WorkspaceFacingRoute,
   WorkspaceJobRoute: WorkspaceJobRoute,
   WorkspacePatternsRoute: WorkspacePatternsRoute,
+  WorkspacePcbRoute: WorkspacePcbRoute,
   WorkspacePrepareRoute: WorkspacePrepareRoute,
 }
 

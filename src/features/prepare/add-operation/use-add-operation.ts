@@ -8,7 +8,7 @@ import {
 import type { Plate } from "@/domain/plate/plate"
 import type { WorkspaceCommand } from "@/domain/workspace/workspace"
 import { useImportContext } from "@/features/shell/use-import"
-import { usePrepareSelection } from "../plate-tree/use-prepare-selection"
+import { useShowOperation } from "@/features/pcb/tab/use-show-operation"
 
 /** An operation to add, with the library tools meant for its own tool numbers. */
 export type AddedOperation = TransferableOperation & {
@@ -17,18 +17,21 @@ export type AddedOperation = TransferableOperation & {
    * holds there: binding keeps a held entry's tool (`bindTools`), which `preferredTools` cannot.
    */
   readonly assignedTools?: ReadonlyMap<number | null, string>
+  /** Where among the plate's operations it goes; at their end without. */
+  readonly index?: number
 }
 
 /**
  * Adds a generated operation: to the selected plate, or to a new plate when there is none
  * (or only the empty plate, set up as that was). An operation fitted to its plate is made
- * for the plate it goes to. The operation is selected so its settings show. One that machines
+ * for the plate it goes to. The operation is selected so its settings show (in the PCB tab
+ * while that is open, `useShowOperation`). One that machines
  * nothing, such as probing, needs no `stock`, and brings none.
  */
 export function useAddOperation({ stock = true }: { stock?: boolean } = {}) {
   const workspace = useWorkspaceStore()
   const context = useImportContext()
-  const selection = usePrepareSelection()
+  const show = useShowOperation()
   return (
     adding: AddedOperation | ((plate: Plate) => AddedOperation)
   ): boolean => {
@@ -40,6 +43,7 @@ export function useAddOperation({ stock = true }: { stock?: boolean } = {}) {
       plateId: plate.id,
       operation: added.operation,
       preferredTools: added.preferredTools,
+      ...(added.index !== undefined && { index: added.index }),
     }
     const commands: WorkspaceCommand[] = [
       ...(plate === selected
@@ -64,7 +68,7 @@ export function useAddOperation({ stock = true }: { stock?: boolean } = {}) {
       toast.error(result.error)
       return false
     }
-    selection.selectOperation(plate.id, added.operation.id)
+    show(plate.id, added.operation.id)
     return true
   }
 }

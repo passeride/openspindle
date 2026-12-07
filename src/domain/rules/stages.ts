@@ -62,6 +62,11 @@ export type MoveSubject = {
   readonly depth: number
   /** How far below the stock bottom it reaches; null without stock. */
   readonly under: number | null
+  /**
+   * How far below the stock bottom its operation is meant to cut, into the spoilboard, mm, which
+   * the depth limits allow it beyond theirs: a dowel hole's depth there; 0 for the rest.
+   */
+  readonly allowance: number
 }
 
 /** One entry of a plate's tool table, with the library tool it names; null where the library has none. */
@@ -70,12 +75,14 @@ export type ToolRuleSubject = {
   readonly tool: Tool | null
 }
 
-/** One operation of a plate, with its machine's kit and the compiled program. */
+/** One operation of a plate, with its machine's kit, the compiled program and the tool library. */
 export type OperationRuleSubject = {
   readonly operation: Operation
   readonly plate: Plate
   readonly kit: FixtureKit
   readonly compiled: CompiledPlate
+  /** The tool library, which the plate's and its PCB operations' tool ids name. */
+  readonly tools: readonly Tool[]
 }
 
 /** The connected machine, as far as running a plate depends on it. */

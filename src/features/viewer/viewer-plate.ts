@@ -1,7 +1,11 @@
 import type {
+  ViewerPinSet,
   ViewerPlate,
   ViewerToolRun,
 } from "@/components/workspace/viewer/viewer-input"
+import { dowelPinsId, standingPins } from "@/domain/compile/dowel-keep-out"
+import { kitForPlate } from "@/domain/fixtures/catalog"
+import { activePlate } from "@/domain/plate/active"
 import type { CompiledPlate } from "@/domain/compile/compile"
 import type { GCodeProgram } from "@/domain/nc/gcode"
 import { plateToolpathBounds } from "@/domain/compile/toolpath-bounds"
@@ -76,6 +80,38 @@ function toolRuns(
 }
 
 /**
+ * The plate's standing dowel pins as the view draws them: each through the stock into the
+ * spoilboard and up to its height above the stock, with its keep-out round it. Pins put in after
+ * their operation stand from the line after its program, where the program stops for them.
+ */
+function viewerPins(plate: Plate, compiled: CompiledPlate): ViewerPinSet[] {
+  const machined = activePlate(plate)
+  const [ox, oy, oz] = plate.setup.workOrigin
+  return standingPins(machined, kitForPlate(machined)).map((set) => {
+    const span = compiled.spans.find(
+      ({ operationId }) => operationId === set.operationId
+    )
+    return {
+      id: dowelPinsId(set.operationId),
+      fromLine: set.installed || !span ? null : span.endLine + 1,
+      pins: set.zones.map((zone) => {
+        const bottom = zone.stockBottom - set.depth
+        return {
+          bottom: [ox + zone.x, oy + zone.y, oz + bottom],
+          radius: zone.pinRadius,
+          height: zone.pinTop - bottom,
+          keepOut: {
+            radius: zone.pinRadius + zone.margin,
+            bottom: oz + zone.stockTop,
+            top: oz + zone.top,
+          },
+        }
+      }),
+    }
+  })
+}
+
+/**
  * What the 3D viewer draws for a plate: its compiled program at its single work origin, as its
  * machine moves through it (`machine`, such as a Run's plan from where the machine was, else the
  * plate's own placement), and the library's tools on its tool table. Cached per plate object, so
@@ -126,6 +162,7 @@ export function toViewerPlate(
     fixtures: plate.setup.fixtures,
     deviceId: plate.setup.deviceId,
     toolSetter: toolSetterPlacement(plate, settings),
+    pins: viewerPins(plate, compiled),
   }
   viewerPlates.set(plate, { viewerPlate, library, settings })
   return viewerPlate

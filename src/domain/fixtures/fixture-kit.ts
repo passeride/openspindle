@@ -1,3 +1,4 @@
+import type { LaserMaterialSeed } from "../laser/laser-material"
 import type {
   NcWord,
   ProbeCheckBinding,
@@ -90,7 +91,92 @@ export type FacingKeepOut = {
   readonly margin: number
 }
 
+/**
+ * The locating dowel pins a machine uses to put stock back where it was, such as a PCB after
+ * solder mask or flipped for its back: what Dowel holes operations cut for them.
+ */
+export type DowelPins = {
+  /** The pins' diameter, mm: what new Dowel holes operations start with. */
+  readonly pinDiameter: number
+  /**
+   * How much wider than its pin a hole is cut, mm, for the pin to slide in snugly: a hole is the
+   * pin's diameter and this.
+   */
+  readonly holeClearance: number
+  /** How far a pin stands above the stock's top once it is in, mm. */
+  readonly pinHeight: number
+  /**
+   * How far from a standing pin the tool's edge keeps, mm, besides going over it: what new Dowel
+   * holes operations start with.
+   */
+  readonly keepOutMargin: number
+  /** How far above a pin's top a move over it stays, mm. */
+  readonly keepOutClearance: number
+  /** The narrowest cutter that cuts a hole this deep without packing chips and snapping, mm. */
+  readonly minCutterDiameter: number
+  /** How much spoilboard a hole leaves under it, mm, so the cutter never reaches what is below. */
+  readonly spoilboardFloor: number
+  /** Fixtures, by definition id, a hole may cut into besides wasteboards: an MDF bed. */
+  readonly spoilboards: readonly string[]
+  /** The cutting values new operations start with, proven on the machine. */
+  readonly cutting: {
+    /** Depth per peck of the centre plunge, mm. */
+    readonly peck: number
+    /** Depth per turn opening the hole out to its diameter, mm. */
+    readonly turnDepth: number
+    /** Plunge feed, mm/min. */
+    readonly plunge: number
+    /** Feed going round the hole, mm/min. */
+    readonly feed: number
+    readonly rpm: number
+    /** Into the spoilboard under the stock, mm. */
+    readonly spoilboardDepth: number
+  }
+}
+
+/**
+ * The laser materials (`LaserMaterial` ids among `MachineLaser.materials`) a PCB laser layer an
+ * import makes starts with: a silkscreen burnt into a side's bare laminate, one burnt into solder
+ * mask, and mask cleared off the pads. Absent, the layer keeps its own defaults.
+ */
+export type PcbLaserMaterials = {
+  readonly bareSilkscreen?: string
+  readonly maskSilkscreen?: string
+  readonly clearMask?: string
+}
+
+/**
+ * How a machine's firmware runs a laser module, as its kit has it from the firmware's source:
+ * the tool number it takes the module as, the blocks that enter and leave its laser mode, and
+ * what S means there. Laser operations write machine-neutral moves (`laserBody`) whose S is the
+ * share of full power; the kit's blocks wrap them (`laserProgram`).
+ */
+export type MachineLaser = {
+  /** The tool number the firmware holds the module as in laser mode. */
+  readonly toolNumber: number
+  /**
+   * The blocks that enter laser mode with the laser off, from milling mode: those that change
+   * to the module and apply its offset.
+   */
+  readonly begin: readonly string[]
+  /** The blocks that switch the laser off and return to milling mode. */
+  readonly end: readonly string[]
+  /** The S value of full power: a move's share of power is written as that share of it. */
+  readonly fullPower: number
+  /**
+   * The laser materials a new library starts with (`LaserMaterial`), and Add reference materials
+   * adds to one: the vendor's published settings and those found on this machine.
+   */
+  readonly materials: readonly LaserMaterialSeed[]
+  /** The materials a PCB import starts its laser layers with (`PcbLaserMaterials`). */
+  readonly pcbMaterials: PcbLaserMaterials
+}
+
 export abstract class FixtureKit {
+  /** Its locating dowel pins; null for a machine without. */
+  readonly dowelPins: DowelPins | null = null
+  /** How its firmware runs a laser module; null for a machine without one. */
+  readonly laser: MachineLaser | null = null
   readonly probePositioning: {
     readonly clearance: number
     readonly boundedNc: (
