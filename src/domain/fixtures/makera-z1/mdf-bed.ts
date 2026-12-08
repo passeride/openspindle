@@ -3,7 +3,7 @@ import type { Point3 } from "@/domain/nc/gcode"
 import { boxTopPoints, holePoints } from "@/domain/fixtures/mount-points"
 import type { HoleXY, MountPoint } from "@/domain/fixtures/mount-points"
 import { Fixture } from "../fixture"
-import { Z1_DOWEL_HOLES } from "./z1-bed"
+import { Z1_DOWEL_HOLES, Z1_FASTENERS } from "./z1-bed"
 
 /** Counterbored M5 through holes: the aluminium bed's holes the MDF bed leaves open. */
 const M5_HOLES: readonly HoleXY[] = [
@@ -76,12 +76,23 @@ export class Z1MdfBed extends Fixture {
   /** Its top face's corners and centre, and its holes there. */
   readonly mountPoints: readonly MountPoint[] = [
     ...boxTopPoints(this.model.bounds),
-    ...holePoints("m5", "M5 hole", M5_HOLES, this.model.bounds.max[2]),
+    ...holePoints(
+      "m5",
+      "M5 hole",
+      M5_HOLES,
+      this.model.bounds.max[2],
+      [0, 0],
+      "hole",
+      Z1_FASTENERS.screw
+    ),
     ...holePoints(
       "dowel",
       "Dowel hole",
       Z1_DOWEL_HOLES,
-      this.model.bounds.max[2]
+      this.model.bounds.max[2],
+      [0, 0],
+      "hole",
+      Z1_FASTENERS.dowel
     ),
   ]
 }

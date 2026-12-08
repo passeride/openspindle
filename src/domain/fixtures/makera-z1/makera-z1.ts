@@ -16,23 +16,27 @@ import type {
 import { Z1_ALARMS } from "./alarms"
 import { Z1DowelPin } from "./dowel-pin"
 import { Z1Firmware } from "./firmware"
-import { Z1FourthAxis } from "./fourth-axis"
+import { Z1FourthAxis, Z1FourthAxisTailstock, Z1_ROTARY } from "./fourth-axis"
 import { Z1LBracketThick, Z1LBracketThin } from "./l-bracket"
+import { Z1LowProfileVise, Z1LowProfileViseJaw } from "./low-profile-vise"
+import { Z1VacuumBed, Z1VacuumBedMdf } from "./vacuum-bed"
 import { MAKERA_CAM } from "./makera-cam"
 import { Z1MdfBed, Z1_MDF_ENTRY_POCKETS } from "./mdf-bed"
 import { Z1MdfWasteboard } from "./mdf-wasteboard"
+import { Z1Parallel } from "./parallel"
 import { Z1_GLOSSARY } from "./nc-glossary"
 import { isZ1Park, readZ1Block, z1VacuumSwitch } from "./nc-grammar"
 import { Z1_GENERIC_SPECS, Z1_PROBING_NC } from "./probing-nc"
 import { HEIGHT_MAP } from "./strategies/height-map"
 import { ROUTINES } from "./strategies/routines"
 import { Z_PROBE } from "./strategies/z-probe"
+import { ROTARY_Z } from "./strategies/rotary-z"
 import { Z1TopClamp } from "./top-clamp"
 import { Z1_PROBING_SECTIONS } from "./wired-probe/blocks"
 import { g32Grids } from "./wired-probe/grid"
 import { touchPoints } from "./wired-probe/touch-off"
 import { CLEARANCE_Z } from "./wired-probe/travel"
-import { Z1Bed } from "./z1-bed"
+import { Z1Bed, Z1_SCREW_HEADS } from "./z1-bed"
 import {
   SETTER_CUTOUT_RADIUS,
   SETTER_TOP,
@@ -139,7 +143,7 @@ export class MakeraZ1 extends FixtureKit {
     slot: ({ touch }) => (touch === "z" ? PROBE_TOOL : PROBE_3D_TOOL),
     nc: Z1_PROBING_NC,
     specs: Z1_GENERIC_SPECS,
-    cycles: [HEIGHT_MAP, Z_PROBE, ROUTINES],
+    cycles: [HEIGHT_MAP, ROTARY_Z, Z_PROBE, ROUTINES],
     sections: Z1_PROBING_SECTIONS,
     readers: { grids: g32Grids, touches: touchPoints },
   }
@@ -157,7 +161,9 @@ export class MakeraZ1 extends FixtureKit {
   }
   readonly fixtures: readonly KitFixture[] = [
     { fixture: new Z1MdfBed(), addedIn: 1 },
-    { fixture: new Z1FourthAxis(), addedIn: 1 },
+    // Version 10 split its tailstock off, which slides along its rail, from Makera's model again.
+    // Version 11 stands it where the machine's configuration has it, on the aluminium bed.
+    { fixture: new Z1FourthAxis(), addedIn: 1, changedIn: 11 },
     {
       fixture: new Z1LBracketThick(),
       addedIn: 1,
@@ -172,11 +178,21 @@ export class MakeraZ1 extends FixtureKit {
     // Version 3 stood the pin 4 mm proud of the MDF bed (5 mm proud of the aluminium bed before).
     { fixture: new Z1DowelPin(), addedIn: 2, changedIn: 3 },
     { fixture: new Z1MdfWasteboard(), addedIn: 4 },
+    { fixture: new Z1LowProfileVise(), addedIn: 7 },
+    { fixture: new Z1LowProfileViseJaw(), addedIn: 7 },
+    { fixture: new Z1LowProfileVise("flat"), addedIn: 7 },
+    { fixture: new Z1LowProfileViseJaw("flat"), addedIn: 7 },
+    { fixture: new Z1VacuumBed(), addedIn: 8 },
+    { fixture: new Z1VacuumBedMdf(), addedIn: 8 },
+    { fixture: new Z1Parallel(), addedIn: 9 },
+    { fixture: new Z1FourthAxisTailstock(), addedIn: 10, changedIn: 11 },
+    { fixture: new Z1FourthAxis("reversed"), addedIn: 10, changedIn: 11 },
   ]
   /**
    * Up to the clearance Makera configures (`coordinate.clearance_z`), which the firmware's tool
    * change and park rise to as well.
    */
+  override readonly screwHeads = Z1_SCREW_HEADS
   readonly clearanceRetract = `G53 G0 Z${formatMillimetres(CLEARANCE_Z)}`
   override readonly patternApproach = [
     this.clearanceRetract,
@@ -227,7 +243,8 @@ export class MakeraZ1 extends FixtureKit {
   }
 
   /**
-   * Makera's factory anchor positions, in machine coordinates. Anchor 1, the bed's origin, is the
+   * Makera's factory anchor positions, in machine coordinates, and its 4th axis module's
+   * (`Z1_ROTARY`). Anchor 1, the bed's origin, is the
    * L-bracket's inner corner on the MDF bed: the bracket's outer corner is at X -15, Y -15.
    */
   factoryAnchors(deviceId: string | null): StoredAnchorSetup {
@@ -240,6 +257,7 @@ export class MakeraZ1 extends FixtureKit {
         { id: "anchor-1", name: "Anchor 1", machinePosition: [-192.4, -194.3] },
         { id: "anchor-2", name: "Anchor 2", machinePosition: [-103.9, -149.3] },
       ],
+      rotary: [...Z1_ROTARY],
     }
   }
 }

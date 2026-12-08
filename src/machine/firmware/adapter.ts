@@ -398,6 +398,12 @@ export interface FirmwareAdapter {
     parse: (text: string, key: string) => number | null | undefined
     /** A keyed reply from any anchor read or write (delayed replies are swallowed). */
     isReply: (text: string) => boolean
+    /**
+     * The settings of where the machine has its 4th axis module (`AnchorConfiguration.rotary`),
+     * read after the anchors' keys, in that order; absent when it keeps none. A machine without
+     * them reads its anchors without.
+     */
+    readonly rotaryKeys?: readonly string[]
     /** The anchors from the values of `keys`, in order, with ids that never change. */
     build: (values: readonly number[], fetchedAt: number) => AnchorConfiguration
     /**

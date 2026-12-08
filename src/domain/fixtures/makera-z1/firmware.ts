@@ -30,6 +30,7 @@ import {
   tipMachineZ,
 } from "./tool-setter"
 import { Z1_MOTION } from "./motion"
+import { Z1_ROTARY } from "./fourth-axis"
 
 /**
  * The Z1's settings as its firmware (1.1.2) moves by them: `src/configZ1.default` and the
@@ -237,8 +238,10 @@ class Z1Preview implements GCodeFirmware {
   private readonly frame: Z1Frame
   private active: number | null = null
   private readonly probeRadius: number
+  private readonly setup: FirmwareSetup
 
   constructor(setup: FirmwareSetup) {
+    this.setup = setup
     this.frame = new Z1Frame(setup)
     if (setup.start) this.initialPosition = setup.start
     this.initialUnits = setup.units
@@ -595,9 +598,12 @@ class Z1Preview implements GCodeFirmware {
     }
   }
 
-  /** G10 L20: the current position becomes the given work coordinates. */
+  /** G10 L20: the current position becomes the given work coordinates; G10 L2 A, A's zero. */
   private workOffset(block: FirmwareBlock): FirmwareEffect | null {
     const { words, position, scale } = block
+    // G10 L2 P0 A0, the rotary axis's zero at its home, moves nothing the preview draws.
+    const axes = ["X", "Y", "Z", "A"].filter((letter) => words.has(letter))
+    if (words.get("L") === 2 && axes.join() === "A") return { moves: [] }
     if (words.get("L") !== 20 || ![0, 1].includes(words.get("P") ?? 0))
       return null
     const offset: Point3 = [...block.offset]
@@ -672,6 +678,36 @@ class Z1Preview implements GCodeFirmware {
   }
 
   /**
+   * The 4th axis's Z probe (ATCHandler::fill_zprobe_abs_scripts, M495 with O and no F): over the
+   * chuck's body 3 mm behind where the configuration has its seat, on its rotation axis
+   * (`coordinate.rotation_offset_x`, `_y`), the same fast and slow touches, then work Z there at
+   * `rotation_offset_z` (G10 L20 P0), so work Z0 is on the axis, and back up. On a plate with the
+   * module, the touch is where it sets Z0 on the module's axis; without one, where the probe meets
+   * what is below it.
+   */
+  private rotaryTouch(
+    moves: Moves,
+    offset: Point3,
+    style: Style,
+    by: Pick<Style, "tool" | "status" | "toolSetterTouch">
+  ) {
+    const { anchors, rotaryAxisZ } = this.setup
+    const [seat, axis, height] = anchors.rotary ?? Z1_ROTARY
+    moves.z(this.frame.z(Z1.clearanceZ), style)
+    moves.xy(this.frame.fromAnchor([seat - 3, axis]), style)
+    if (rotaryAxisZ === undefined) this.touches(moves, by)
+    else {
+      const { fast, slow, retract } = Z1.touch
+      const contact = rotaryAxisZ + height - this.setup.workOrigin[2]
+      moves.z(contact, { ...by, rapid: false, feed: fast, probing: true })
+      moves.z(contact + retract, { ...by, ...RAPID })
+      moves.z(contact, { ...by, rapid: false, feed: slow, probing: true })
+    }
+    offset[2] = moves.at[2] - height
+    moves.z(moves.at[2] + Z1.touch.retract, style)
+  }
+
+  /**
    * M495 (ATCHandler): changing to the probe first, then tracing the margin (C, D), the Z probe
    * (O, F offsets from X, Y) and the grid (A, B, I, J, H) from X and Y in work coordinates, and
    * with P going over X and Y. The probe stays where the routines leave it.
@@ -686,8 +722,7 @@ class Z1Preview implements GCodeFirmware {
     if (x === undefined || y === undefined) return { moves: [] }
     const margin = words.has("C") && words.has("D")
     const zProbe = words.has("O")
-    // Without F, the Z probe is the fourth axis's: not followed.
-    if (zProbe && !words.has("F")) return null
+    const rotary = zProbe && !words.has("F")
     const leveling = ["A", "B", "I", "J", "H"].every((letter) =>
       words.has(letter)
     )
@@ -717,7 +752,8 @@ class Z1Preview implements GCodeFirmware {
       moves.xy([right, front], trace)
       moves.xy([left, front], trace)
     }
-    if (zProbe) {
+    if (rotary) this.rotaryTouch(moves, offset, style, by)
+    else if (zProbe) {
       moves.z(clearance, style)
       moves.xy(work(x + words.get("O")!, y + words.get("F")!), style)
       this.touches(moves, by)
@@ -736,7 +772,13 @@ class Z1Preview implements GCodeFirmware {
       ])
       this.grid({ ...block, words: grid, tool: PROBE_TOOL }, moves, by.status)
     }
-    if (words.has("P")) {
+    if (words.has("P") && rotary) {
+      // Away from the chuck: up, then to the clearance in Y, then in X.
+      moves.z(clearance, style)
+      const [clearX, clearY] = this.frame.xy(Z1.clearance)
+      moves.xy([moves.at[0], clearY], style)
+      moves.xy([clearX, clearY], style)
+    } else if (words.has("P")) {
       moves.z(clearance, style)
       moves.xy(work(x, y), style)
     }

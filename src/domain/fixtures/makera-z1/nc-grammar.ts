@@ -102,7 +102,9 @@ export function readZ1Block(
   if (gCodes.some((word) => Math.trunc(word.value) === 38))
     return touchProbe(words, gCodes, state)
   if (gCodes.some((word) => word.value === 10))
-    return workZ(words, gCodes, state)
+    return words.some((word) => word.letter === "A")
+      ? rotaryZero(words, gCodes, state)
+      : workZ(words, gCodes, state)
   if (mCodes.some((word) => word.value === FIRMWARE_ROUTINE))
     return firmwareProbe(words, gCodes, mCodes, state)
   if (mCodes.some((word) => Math.trunc(word.value) === ORIGIN_ROUTINE))
@@ -273,8 +275,9 @@ function touchProbe(
 
 /**
  * The firmware's own probing (ATCHandler M495): the rectangular grid with X Y A B I J H, or the
- * Z probe with X Y O F, which sets work Z at the contact and leaves G91. Without F its Z probe is
- * the fourth-axis one and without H it does not level, so neither is accepted.
+ * Z probe with X Y O F, which sets work Z at the contact and leaves G91, or without F the 4th
+ * axis's, which touches the chuck and sets work Z on its rotation axis. Without H the grid does not
+ * level, so it is not accepted.
  */
 function firmwareProbe(
   words: readonly NcWord[],
@@ -299,7 +302,7 @@ function firmwareProbe(
     words,
     grid
       ? ["N", "M", "X", "Y", "A", "B", "I", "J", "H"]
-      : ["N", "M", "X", "Y", "O", "F"]
+      : ["N", "M", "X", "Y", "O", "F", "P"]
   )
   if (!values) return fail(FIELDS)
   const x = values.get("X")
@@ -310,8 +313,14 @@ function firmwareProbe(
     )
   // Later coordinates must select their motion again rather than continue the firmware's.
   if (!grid) {
-    if (!bounded(x, y, values.get("O"), values.get("F")))
-      return fail("M495 probes Z at bounded X Y with its O and F offsets.")
+    const rotary = !values.has("F")
+    // P (over X and Y afterwards) only where the 4th axis's probe goes to the clearance instead.
+    if (values.has("P") && !rotary)
+      return fail("M495 goes over X Y afterwards (P) only on the 4th axis.")
+    if (!bounded(x, y, values.get("O"), rotary ? 0 : values.get("F")))
+      return fail(
+        "M495 probes Z at bounded X Y with its O and F offsets, or on the 4th axis with O alone."
+      )
     return ok({ touch: true, absolute: false, motion: null })
   }
   const width = values.get("A")
@@ -402,6 +411,31 @@ function workZ(
     Math.abs(z) > COORDINATE_LIMIT
   )
     return fail("Work Z is set only as G10 L20 P0 with a bounded Z.")
+  return ok({})
+}
+
+/**
+ * The rotary axis's zero in the work coordinates (G10 L2 P0 A0): where homing put it, after the
+ * 4th axis's Z probe in a touch-off operation.
+ */
+function rotaryZero(
+  words: readonly NcWord[],
+  gCodes: readonly NcWord[],
+  { policy, touches }: NcUnitState
+): Reading {
+  const values = probeFields(words, ["N", "G", "L", "P", "A"])
+  if (
+    policy.probing !== "touch-off" ||
+    !touches ||
+    !values ||
+    gCodes.length !== 1 ||
+    values.get("L") !== 2 ||
+    values.get("P") !== 0 ||
+    values.get("A") !== 0
+  )
+    return fail(
+      "The rotary axis's zero is set only as G10 L2 P0 A0, after the 4th axis's Z probe in a touch-off operation."
+    )
   return ok({})
 }
 
