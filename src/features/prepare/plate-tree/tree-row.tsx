@@ -52,6 +52,7 @@ import {
   useWorkspace,
   useWorkspaceStore,
 } from "@/app/workspace/workspace-context"
+import { runFromOperation, runOnlyOperation } from "@/app/job/run-selection"
 import type { StepId } from "@/app/workspace/history"
 import { isProgramFileName } from "@/app/workspace/import-files"
 import type { WorkspaceStore } from "@/app/workspace/store"
@@ -704,13 +705,14 @@ function UpdateItems({
 }
 
 /**
- * An operation's context menu: suppress it or include it again, update it from where it came
- * from, move it to another plate, or remove it.
+ * An operation's context menu: suppress it or include it again, run only it or it and those
+ * after it, update it from where it came from, move it to another plate, or remove it.
  */
 function OperationMenu({
   plate,
   operation,
   onSuppress,
+  onRun,
   onDuplicate,
   onMove,
   onRemove,
@@ -718,6 +720,8 @@ function OperationMenu({
   plate: Plate
   operation: Operation
   onSuppress: (value: boolean) => void
+  /** Chooses the operations of the plate's next Run and shows it on the Job tab. */
+  onRun: (choose: typeof runOnlyOperation) => void
   onDuplicate: () => void
   onMove: (plateId: string) => void
   onRemove: () => void
@@ -730,6 +734,19 @@ function OperationMenu({
       <ContextMenuItem onClick={() => onSuppress(!suppressed)}>
         {suppressed ? "Unsuppress" : "Suppress"}
       </ContextMenuItem>
+      <ContextMenuItem
+        disabled={suppressed}
+        onClick={() => onRun(runOnlyOperation)}
+      >
+        Run only this
+      </ContextMenuItem>
+      <ContextMenuItem
+        disabled={suppressed}
+        onClick={() => onRun(runFromOperation)}
+      >
+        Run from here
+      </ContextMenuItem>
+      <ContextMenuSeparator />
       <UpdateItems plate={plate} operation={operation} />
       <ContextMenuItem
         disabled={plate.operations.length >= 100}
@@ -778,6 +795,12 @@ function OperationRow(
       operationId: operation.id,
       value,
     })
+  // The plate is not changed: Run, on the Job tab, leaves the other operations out.
+  const run = (choose: typeof runOnlyOperation) => {
+    choose(plate, operation.id)
+    workspace.dispatch({ type: "plate.select", plateId: plate.id })
+    void navigate({ to: "/job" })
+  }
   const move = (index: number) =>
     workspace.dispatch({
       type: "operation.move",
@@ -899,6 +922,7 @@ function OperationRow(
           plate={plate}
           operation={operation}
           onSuppress={suppress}
+          onRun={run}
           onDuplicate={duplicate}
           onMove={moveTo}
           onRemove={remove}
