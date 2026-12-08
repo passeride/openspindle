@@ -20,6 +20,7 @@ import type { FixtureKit } from "../fixtures/fixture-kit"
 import { entersSetterClearance } from "../fixtures/makera-z1/setter-clearance"
 import { toolSetterClearance } from "../fixtures/makera-z1/design-rules"
 import { toolSetterPlacement } from "../fixtures/makera-z1/tool-setter-placement"
+import { setupOverlaps } from "../fixtures/solids"
 import { keptNcContext, kindOf } from "../operations/kinds"
 import type { Operation } from "../operations/operation"
 import { ownLine } from "../operations/toolpath-parts"
@@ -30,6 +31,7 @@ import { programSubject } from "../rules/stages"
 import type { MoveSubject, StageFailure } from "../rules/stages"
 import { isProbeSlot } from "../tools/tool-table"
 import { EPSILON, maxDepthUnderStock } from "./move-rules"
+import { setupOverlap } from "./setup-rules"
 import {
   FRESH_START,
   IGNORE,
@@ -191,6 +193,38 @@ function toolSetterViolation(
     lineCount: lines.length,
     lines: ranges,
   }
+}
+
+/**
+ * Where the plate's fixtures, its bed among them, and its stock take up the same space: one
+ * violation for each pair, marked by the box they share. They hold no program lines.
+ */
+function overlapViolations(
+  plate: Plate,
+  settings: RuleSettings
+): DesignRuleViolation[] {
+  const setting = ruleSetting(setupOverlap, settings)
+  if (setting.severity === "ignore") return []
+  const report = setting.severity === "error" ? error : warning
+  const { fixtures, stock, stockAnchor } = plate.setup
+  return setupOverlaps(fixtures, { stock, anchor: stockAnchor }).map(
+    ({ first, second, min, max }): DesignRuleViolation => ({
+      ...report(
+        ruleCode(setupOverlap.id),
+        `${first} and ${second} take up the same space.`,
+        {
+          subject: PLATE_SUBJECT,
+          places: [{ kind: "area", min, max }],
+        }
+      ),
+      rule: setupOverlap.id,
+      label: setupOverlap.label,
+      suggestion:
+        "Move one of them, or turn off the one that is not on the machine.",
+      lineCount: 0,
+      lines: [],
+    })
+  )
 }
 
 /**
@@ -567,7 +601,10 @@ export function checkDesignRules(
           (order.get(diagnosticOperation(b)) ?? -1) ||
         ruleOrder.indexOf(a.rule) - ruleOrder.indexOf(b.rule)
     )
-  const programs = programViolations(plate, compiled, settings)
+  const programs = [
+    ...overlapViolations(plate, settings),
+    ...programViolations(plate, compiled, settings),
+  ]
   const setter = toolSetterViolation(plate, compiled, settings, library)
   const checked = new Set(
     compiled.spans

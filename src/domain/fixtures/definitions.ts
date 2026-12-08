@@ -122,6 +122,11 @@ export const FixtureInstanceSchema = z.object({
   relativeTo: EntityIdSchema.nullable().optional(),
   /** A locked fixture keeps its position and rotation until it is unlocked (`isLocked`). */
   locked: z.boolean().optional(),
+  /**
+   * Whether a fixture that closes on the stock, such as a vise's movable jaw, follows it. Absent:
+   * it does; moving it by hand turns it off (plate/closing-fixtures.ts).
+   */
+  followsStock: z.boolean().optional(),
 })
 export type FixtureInstance = z.infer<typeof FixtureInstanceSchema>
 

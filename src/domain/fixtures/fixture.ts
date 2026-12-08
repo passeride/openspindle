@@ -9,6 +9,17 @@ import type { MountPoint } from "@/domain/fixtures/mount-points"
 import type { Finish } from "./machine-bed"
 
 /**
+ * Where a fixture's clamping faces are in its frame, and the way they look
+ * (`Fixture.closesOnStock`): each at `at` along the axis, from `from` up its Z. Stock meets the
+ * highest face it stands at, such as a stepped jaw's set-back top for stock on its step.
+ */
+export type ClosesOnStock = {
+  readonly axis: 0 | 1
+  readonly facing: 1 | -1
+  readonly faces: readonly { readonly at: number; readonly from: number }[]
+}
+
+/**
  * A fixture Spinnvill implements: what it is, how it is drawn, where a new plate puts it and
  * the points it mounts by. Each is a class of its own that holds its measurements. A profile
  * holds the definition it gives, which the user may rename or recolour, and each plate a
@@ -46,6 +57,20 @@ export abstract class Fixture {
   get solids(): readonly FixtureBounds[] | null {
     return null
   }
+
+  /**
+   * Whether it stands in other fixtures' holes, as a dowel pin does in the bed's and a
+   * bracket's: their boxes do not show their holes, so it is not taken to overlap them.
+   */
+  readonly fitsInHoles: boolean = false
+
+  /**
+   * Whether it closes on the stock, as a vise's movable jaw does: its clamping faces, along
+   * `axis` of its frame (0 X, 1 Y), look the way `facing` says along that axis. A plate moves it
+   * along there until the face the stock stands at meets the stock's side it faces, while it
+   * follows the stock (plate/closing-fixtures.ts). Null: it does not.
+   */
+  readonly closesOnStock: ClosesOnStock | null = null
 
   /** The definition a profile holds for it. */
   definition(): FixtureDefinition {
