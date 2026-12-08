@@ -26,6 +26,7 @@ export const FIXTURE_KIND_GROUPS: readonly (readonly [FixtureKind, string])[] =
     ["holder", "Holders"],
     ["vise", "Vises"],
     ["vacuum-bed", "Vacuum beds"],
+    ["parallel", "Parallels"],
     ["rotary", "Rotary modules"],
     ["other", "Other"],
   ]

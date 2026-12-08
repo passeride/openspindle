@@ -115,6 +115,8 @@ type AnchorPlacementFieldsProps = Omit<RelativePointFieldsProps, "label"> & {
   hint: string
   /** A control beside the legend that chooses that point, if it can be chosen. */
   point?: ReactNode
+  /** Controls under the fields that place it another way. */
+  children?: ReactNode
 }
 
 /**
@@ -125,6 +127,7 @@ export function AnchorPlacementFields({
   name,
   hint,
   point,
+  children,
   ...placement
 }: AnchorPlacementFieldsProps) {
   return (
@@ -134,6 +137,7 @@ export function AnchorPlacementFields({
         {point}
       </FieldLegend>
       <RelativePointFields label={`${name} anchor`} {...placement} />
+      {children}
     </FieldSet>
   )
 }
