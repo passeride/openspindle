@@ -6,7 +6,13 @@ import { useWorkspaceStore } from "@/app/workspace/workspace-context"
 import { operationStart } from "@/domain/design-rules/check"
 import { resolvedFileSource } from "@/domain/design-rules/program-rules"
 import type { QuickFix } from "@/domain/diagnostics"
+import { plateWorkArea } from "@/domain/compile/toolpath-bounds"
 import { kitForPlate } from "@/domain/fixtures/catalog"
+import type { ProbingSource } from "@/domain/operations/operation"
+import { placementAnchors } from "@/domain/probing/placement"
+import { methodSpecs } from "@/domain/probing/strategies"
+import { fitGrid } from "@/domain/probing/tasks/grid/fit"
+import { centerTouchOff } from "@/domain/probing/tasks/touch-off/fit"
 import type { Plate } from "@/domain/plate/plate"
 import { machineId } from "@/machine/contract"
 import { openDialog } from "@/features/shell/dialogs"
@@ -18,6 +24,8 @@ export const QUICK_FIX_LABELS: Record<QuickFix["kind"], string> = {
   "read-anchors": "Read anchors",
   "show-height-map": "Show height map",
   "edit-operation": "Edit",
+  "fit-grid": "Fit grid",
+  "center-touch-off": "Center",
   "resolve-rule": "Apply",
 }
 
@@ -105,10 +113,71 @@ function useResolveRule() {
   }
 }
 
+/**
+ * A grid or touch-off placed over its plate's work area, as Fit grid and Center place them in its
+ * settings; null for another operation, a strategy the machine does not support, or a plate
+ * without anchors. A string says why there is no work area to place it over.
+ */
+function placedOverWorkArea(
+  plate: Plate,
+  source: ProbingSource
+): ProbingSource | string | null {
+  const area = plateWorkArea(plate)
+  if (!area.ok) return area.reason
+  const anchors = placementAnchors(plate.setup)
+  const { probing } = kitForPlate(plate)
+  if (source.task === "grid") {
+    const specs = methodSpecs(source, probing, plate)
+    if (!specs) return null
+    const fitted = fitGrid(
+      area.area,
+      anchors,
+      source.params.placement,
+      null,
+      specs
+    )
+    return { ...source, params: { ...source.params, ...fitted } }
+  }
+  if (source.task !== "touch-off") return null
+  const placement = centerTouchOff(
+    area.area,
+    anchors,
+    source.params.placement,
+    null
+  )
+  if (!placement) return null
+  return { ...source, params: { ...source.params, placement } }
+}
+
+/** Fits a grid or centres a touch point over its plate's work area. */
+function usePlaceOverWorkArea() {
+  const workspace = useWorkspaceStore()
+  return (plateId: string, operationId: string) => {
+    const plate = workspace.state.plates.find((item) => item.id === plateId)
+    const operation = plate?.operations.find((item) => item.id === operationId)
+    if (!plate || operation?.source.kind !== "probing") return
+    const source = placedOverWorkArea(plate, operation.source)
+    if (typeof source === "string") {
+      toast.error(source)
+      return
+    }
+    if (!source) return
+    const result = workspace.dispatch({
+      type: "operation.source",
+      plateId,
+      operationId,
+      source,
+      expectedRevision: operation.revision,
+    })
+    if (!result.ok) toast.error(result.error)
+  }
+}
+
 /** Carries out the fix a diagnostic offers, other than reading anchors (`useReadAnchorsFix`). */
 export function useQuickFix() {
   const selection = usePrepareSelection()
   const resolveRule = useResolveRule()
+  const placeOverWorkArea = usePlaceOverWorkArea()
   return (plate: Plate, fix: QuickFix) => {
     switch (fix.kind) {
       case "assign-tool":
@@ -125,6 +194,10 @@ export function useQuickFix() {
         return
       case "edit-operation":
         selection.selectOperation(plate.id, fix.operationId)
+        return
+      case "fit-grid":
+      case "center-touch-off":
+        placeOverWorkArea(plate.id, fix.operationId)
         return
       case "resolve-rule":
         resolveRule(plate.id, fix)

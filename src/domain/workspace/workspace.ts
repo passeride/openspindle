@@ -39,6 +39,7 @@ import {
 } from "../plate/plate-fixtures"
 import type { FixturePatch } from "../plate/plate-fixtures"
 import { moveSetupItem } from "../plate/setup-items"
+import { withProbingOnStock } from "../probing/follow-stock"
 import type { SetupItemRef } from "../plate/setup-items"
 import { plateAnchors } from "../plate/bed-setup"
 import type { BedSetupAnchors } from "../plate/bed-setup"
@@ -428,7 +429,10 @@ function updatePlate(
   return ok(next.value === plate ? state : replacePlate(state, next.value))
 }
 
-/** The plate with the setup `change` makes of its own, held to the schema storage checks. */
+/**
+ * The plate with the setup `change` makes of its own, held to the schema storage checks. Probing
+ * that probed the stock moves with it (`withProbingOnStock`).
+ */
 function updateSetup(
   state: WorkspaceState,
   plateId: string,
@@ -439,7 +443,8 @@ function updateSetup(
     if (!setup.ok) return setup
     if (setup.value === plate.setup) return ok(plate)
     const issue = schemaIssue(PlateSetupSchema, setup.value)
-    return issue ? fail(issue) : ok({ ...plate, setup: setup.value })
+    if (issue) return fail(issue)
+    return ok(withProbingOnStock(plate.setup, { ...plate, setup: setup.value }))
   })
 }
 

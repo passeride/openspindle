@@ -122,6 +122,8 @@ Errors block Run; warnings inform. What stops the NC from being generated is the
 | The grid is wider or deeper than the stock                                                      | `grid/exceeds-stock`     | error    |
 | An anchored grid, placed on the bed as the 3D view shows it, extends beyond the stock as placed | `grid/outside-stock`     | warning  |
 
+`grid/exceeds-stock` and `grid/outside-stock` offer **Fit grid**, which fits the grid to the work area as the button does; with nothing to fit it says why. An anchored grid over the stock moves with it when the stock is moved ([placement](probing.md#placement)), so these follow from a grid placed partly off the stock, or a stock that shrank.
+
 A grid at the probe position needs nothing from the machine. An anchored grid needs, before Run, anchors read from the connected machine, which must be the plate's machine, and they must still match its current stored anchors (`probing/anchors-not-read`, `probing/live-anchors-unavailable`, `probing/anchors-changed`). Otherwise the run checklist offers **Read anchors**, since the NC follows the anchors the plate holds.
 
 ## Firmware background
