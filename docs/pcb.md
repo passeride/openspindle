@@ -41,6 +41,8 @@ A drill file with more than one hole size starts as Mill drill, since no single 
 
 The operation settings preserve the shared KiCad origin across individually generated files. **Back-side flip axis X** and the drill/outline side selectors make mirroring explicit; the editor never shifts one file to zero on its own, which would break alignment. Front and back programs require separate physical board setups and alignment. Spinnvill's 3D viewer shows the actual generated coordinates.
 
+To put a board back after solder mask, or flip it for its back, add a [Dowel holes](dowel-holes.md) operation to the plate before the outline: **Suggest in board** places two pin holes inside the board clear of its copper, symmetric about the back-side flip axis when the plate has back-side operations, and the pins then travel with the board once its outline is cut.
+
 Spinnvill requests metric input/output, disables implicit `millproject` files, uses explicit drilling moves instead of `G81`, and omits `G64`/`G91.1` headers. Milled holes are `G2` arcs whose `I`/`J` centres are relative to the arc's start, the default arc mode of most controllers. pcb2gcode tool changes, pauses, spindle controls, coordinates and motion commands are preserved. After each tool change pcb2gcode descends where the tool is; the compiled plate first goes to its tool change height and over that tool's first cut (`G00 Z…`, `G00 X… Y… Z…`). It does not insert machine-specific probing, remap tool numbers or fabricate height compensation. Each program starts with comments naming Spinnvill PCB, the toolpath and the SHA-256 of its inputs. Inspect compatibility with your controller before Run.
 
 ## How pcb2gcode runs

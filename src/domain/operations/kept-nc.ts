@@ -21,6 +21,7 @@ import {
   facingPocketPaths,
   facingEntryFrameIssue,
 } from "./facing"
+import { dowelHolesNc, stockWorkZ } from "./dowel-holes"
 
 const plain = (nc: string): ResolvedNc => ({
   nc,
@@ -184,7 +185,7 @@ const KEPT_NC_KINDS = {
  */
 function keptNcKindOf(operation: Operation): OperationKind<SourceKind> | null {
   const { kind } = operation.source
-  return kind === "probing" || kind === "facing"
+  return kind === "probing" || kind === "facing" || kind === "dowel-holes"
     ? null
     : (KEPT_NC_KINDS[kind] as unknown as OperationKind<SourceKind>)
 }
@@ -211,6 +212,13 @@ export function machiningPrograms(
       return [
         facingNc(operation.source.params, operation.source.tool, keepOuts),
       ]
+    }
+    if (operation.source.kind === "dowel-holes") {
+      // Without the library's cutter, the holes are where they plunge, to their diameter.
+      const { params, tool } = operation.source
+      const z = stockWorkZ(plate.setup)
+      if (!z || !params.points.length) return [null]
+      return [dowelHolesNc(params, tool, params.holeDiameter, z)]
     }
     const kind = keptNcKindOf(operation)
     if (!kind || kind.phase(operation) === "setup") return []

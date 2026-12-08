@@ -39,6 +39,7 @@ import { OutlineSettings } from "@/features/probing/outline-settings"
 import { TouchOffSettings } from "@/features/probing/touch-off-settings"
 import { useFusionUpdate } from "@/features/fusion360/use-fusion-update"
 import { EditorView } from "@/features/pcb/editor"
+import { DowelHolesEditor } from "@/features/dowels/dowel-holes-editor"
 import { OriginSettings } from "@/features/probing/origin-settings"
 import type { WorkAreaFit } from "@/features/probing/probing-form"
 import { openDialog } from "@/features/shell/dialogs"
@@ -424,6 +425,10 @@ export function OperationEditor({
         >
           Edit facing and cutting data
         </Link>
+      )
+    case "dowel-holes":
+      return (
+        <DowelHolesEditor plate={plate} operation={{ ...operation, source }} />
       )
     case "file":
       return <FileEditor plate={plate} operation={{ ...operation, source }} />

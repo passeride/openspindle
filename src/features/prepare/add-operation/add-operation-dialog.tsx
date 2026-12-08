@@ -1,12 +1,23 @@
 import { useNavigate } from "@tanstack/react-router"
 import { useState } from "react"
-import { ArrowLeft, CircuitBoard, Crosshair, Layers, Waves } from "lucide-react"
+import {
+  ArrowLeft,
+  CircleDot,
+  CircuitBoard,
+  Crosshair,
+  Layers,
+  Waves,
+} from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { FieldSet } from "@/components/ui/field"
 import { ImporterView } from "@/features/pcb/importer"
 import { AppDialog } from "@/features/shell/app-dialog"
 import { createOperation } from "@/domain/operations/operation"
 import { defaultPattern } from "@/features/patterns/presets"
+import {
+  newDowelHoles,
+  useDowelHolesReason,
+} from "@/features/dowels/new-dowel-holes"
 import { useAddOperation } from "./use-add-operation"
 import {
   PROBING_DESCRIPTION,
@@ -26,6 +37,8 @@ export function AddOperationDialog({
   const navigate = useNavigate()
   const probingReason = useProbingReason()
   const addPattern = useAddOperation()
+  const addDowelHoles = useAddOperation()
+  const dowelHolesReason = useDowelHolesReason()
   const [chosen, choose] = useState<"pcb" | "probing" | null>(preset ?? null)
   if (chosen === "probing")
     return (
@@ -79,6 +92,15 @@ export function AddOperationDialog({
           onSelect={() => {
             onClose()
             void navigate({ to: "/facing" })
+          }}
+        />
+        <SourceItem
+          icon={<CircleDot />}
+          title="Dowel holes"
+          description="Cut holes for locating pins through the stock into the spoilboard, to put a board back or flip it."
+          reason={dowelHolesReason}
+          onSelect={() => {
+            if (addDowelHoles(newDowelHoles)) onClose()
           }}
         />
         <SourceItem

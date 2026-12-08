@@ -193,7 +193,7 @@ If something behaves differently, **Help › Export Protocol Trace…** saves th
 - [Metrology](docs/metrology.md), [probe calibration](docs/probe-calibration.md) and [manual hardware test checklist](TESTING-NOW.md)
 - [Guided workshop](docs/guided-workshop.md): setup, facing, cutting presets, measurement proposals, reusable processes, material removal and simulator trials
 - [Probing](docs/probing.md): [Z surface](docs/touch-off.md), [height map](docs/height-map.md), [outline trace](docs/outline-trace.md), and [corners and centres](docs/3d-probing.md) with the 3D probe
-- [PCB operations](docs/pcb.md) from KiCad Gerber and Excellon files, and setting up pcb2gcode
+- [PCB operations](docs/pcb.md) from KiCad Gerber and Excellon files, and setting up pcb2gcode, with [dowel holes](docs/dowel-holes.md) to put a board back or flip it on locating pins
 - [Patterns / Textures](docs/patterns.md): a standalone Rust/WASM formula generator, ten engraving presets, and editing a Spinnvill operation
 - [Fusion 360](docs/fusion360.md): install the add-in, connect, and import and update NC programs
 - [Stored anchors](docs/stored-anchors.md), [models](docs/models.md) and [design rules](docs/design-rules.md)

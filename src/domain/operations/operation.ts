@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { FacingParamsSchema } from "./facing"
+import { DowelHolesParamsSchema } from "./dowel-holes"
 import { PatternSpecSchema } from "./pattern"
 import { BoundedDiameterSchema } from "../probing/probe-calibration"
 import { AnchorCalibrationSchema } from "../anchors/calibration"
@@ -182,6 +183,12 @@ export const OperationSourceSchema = z.discriminatedUnion("kind", [
     kind: z.literal("facing"),
     tool: ToolNumberSchema,
     params: FacingParamsSchema,
+  }),
+  /** Holes for locating dowel pins, generated from its parameters. */
+  z.object({
+    kind: z.literal("dowel-holes"),
+    tool: ToolNumberSchema,
+    params: DowelHolesParamsSchema,
   }),
   z.object({
     kind: z.literal("pattern"),

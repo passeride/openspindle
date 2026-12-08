@@ -18,6 +18,8 @@ The design rules are the rules a project sets: the move rules and the program ru
 | Rapid move into the stock     | `rapid-into-stock`              | A rapid move (`G0`) into the stock                                                                   | warning        |
 | Fixed tool setter clearance   | `tool-setter-clearance`         | A tool entering the configured tool-setter cylinder                                                   | error          |
 
+A [Dowel holes](dowel-holes.md) operation is meant to cut through the stock into the spoilboard: its cuts down to its own depth under the stock break neither Max cut depth nor Max depth under the stock, as its own checks keep that depth within the spoilboard.
+
 Limits are from 1 to 100,000 mm/min for feeds and from 0 to 1,000 mm for depths. Feeds are the feeds the moves run at, `M220` overrides included.
 
 The fixed tool setter clearance is available for Makera Z1 plates. Its Design Rules settings

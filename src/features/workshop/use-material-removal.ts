@@ -60,7 +60,7 @@ function removalInput(
         problem:
           "An operation has no supported preview. Generate or remove it before previewing material removal.",
       }
-    if (source.kind === "facing") continue
+    if (source.kind === "facing" || source.kind === "dowel-holes") continue
     const nc = source.nc
     if (!nc)
       return {
