@@ -1,4 +1,8 @@
 import {
+  fixtureRegisteredPosition,
+  kitForSetup,
+} from "@/domain/fixtures/catalog"
+import {
   FIXTURE_LIMIT,
   isBedKind,
   isLocked,
@@ -16,7 +20,7 @@ import type { PlateSetup } from "./plate"
  * then positioned by (`withInstanceOrigin`: it stays where it is). The origin changes first.
  */
 export type FixturePatch = Partial<
-  Pick<FixtureInstance, "position" | "rotation" | "relativeTo">
+  Pick<FixtureInstance, "position" | "rotation" | "relativeTo" | "followsStock">
 > & { readonly origin?: Point3 }
 
 const FULL = `A plate holds at most ${FIXTURE_LIMIT} fixtures.`
@@ -44,7 +48,8 @@ const samePlacement = (a: FixtureInstance, b: FixtureInstance) =>
   a.definition === b.definition &&
   samePoint(a.position, b.position) &&
   samePoint(a.rotation, b.rotation) &&
-  (a.relativeTo ?? null) === (b.relativeTo ?? null)
+  (a.relativeTo ?? null) === (b.relativeTo ?? null) &&
+  (a.followsStock ?? true) === (b.followsStock ?? true)
 
 /** The setup with one of its fixtures as `change` makes it, which may refuse. */
 function changeFixture(
@@ -104,7 +109,13 @@ export function addFixture(
   if (isBedKind(fixture.definition.kind)) return withBed(setup, fixture)
   if (setup.fixtures.some((item) => item.id === fixture.id)) return fail(HELD)
   if (setup.fixtures.length >= FIXTURE_LIMIT) return fail(FULL)
-  return ok(withFixtures(setup, [...setup.fixtures, fixture]))
+  // A fixture the machine keeps in one place, such as its 4th axis module, goes there.
+  const registered = fixtureRegisteredPosition(
+    fixture.definition.model,
+    setup.anchors ?? kitForSetup(setup).factoryAnchors(setup.deviceId)
+  )
+  const placed = registered ? { ...fixture, position: registered } : fixture
+  return ok(withFixtures(setup, [...setup.fixtures, placed]))
 }
 
 /** The setup without a fixture; a locked one stays until it is unlocked. */

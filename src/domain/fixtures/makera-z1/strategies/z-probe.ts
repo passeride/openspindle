@@ -3,6 +3,7 @@ import { COORDINATE_LIMIT } from "../../../primitives"
 import type { XY } from "../../../geometry/frame"
 import { formatMillimetres } from "../../../geometry/millimetres"
 import { workOriginOnMachine } from "../../../plate/work-origin"
+import { plateRotaryAxis } from "../../../plate/workholding"
 import { placementAnchors, placementContext } from "../../../probing/placement"
 import type { BoundProbe, ProbingMethod } from "../../../probing/strategy"
 import { plateTouchOffParams } from "../../../probing/tasks/touch-off/fit"
@@ -96,6 +97,8 @@ export const Z_PROBE: ProbingMethod<
   // The plate decides whether an anchored start can have work coordinates at all, and the
   // operation's settings whether it starts at an anchor.
   blocked: (plate, _machine, params) => {
+    if (plateRotaryAxis(plate.setup.fixtures)?.along)
+      return "On a 4th axis, the machine's 4th axis probe sets work Z, on the rotation axis."
     if (!placementAnchors(plate.setup).length)
       return "The machine's Z probe touches only at a stored anchor: select an anchor snapshot for this plate's device."
     if (!workOriginOnMachine(plate.setup))

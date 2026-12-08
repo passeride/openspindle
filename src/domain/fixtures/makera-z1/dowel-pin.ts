@@ -14,6 +14,7 @@ export class Z1DowelPin extends Fixture {
   readonly name = "Dowel pin · 4 × 11 mm"
   readonly kind = "other"
   readonly color = "#c3c8ce"
+  override readonly fitsInHoles = true
   readonly defaultPosition: Point3 = [-7.5, 81, 0]
   readonly model: FixtureModel = {
     source: { kind: "bundled", url: "/models/makera-z1-dowel-pin.glb" },
