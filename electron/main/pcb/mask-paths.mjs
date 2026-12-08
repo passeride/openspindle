@@ -99,6 +99,18 @@ export function readLoops(program) {
   }
 }
 
+/** Whether a program feeds below Z0 anywhere, whatever form its moves take. */
+export function cutsBelowSurface(program) {
+  let z = Infinity
+  for (const line of program.split("\n")) {
+    const code = line.replace(/\(.*?\)/g, "")
+    const match = /Z(-?[\d.]+)/.exec(code)
+    if (match) z = Number(match[1])
+    if (/^G0?1\b/.test(code) && z < 0) return true
+  }
+  return false
+}
+
 /**
  * The openings the loops bound, each its outer path and the holes in it, in the order their
  * first loops come; `sign` is the direction pcb2gcode went round them (that of `areaD`).
@@ -330,11 +342,13 @@ function fittedMoves(points, feedFor) {
  * says (the opening cleared that many times): its setup and end stay as they are. Each opening is one
  * run of moves, so it stays one part of the toolpath; between its rings the tool lifts `LIFT`
  * (at most the travel clearance) and comes down to the surface at the next one's start, where
- * the last ring's lead-out ended. `parameters` are the converter's validated values.
+ * the last ring's lead-out ended. `parameters` are the converter's validated values. Null when
+ * the program holds no loop to clear: no opening wide enough for the tool, or a program this does
+ * not read (`cutsBelowSurface` tells which).
  */
 export function maskProgram(program, parameters) {
   const read = readLoops(program)
-  if (!read || !read.loops.length) return program
+  if (!read || !read.loops.length) return null
   const step = (parameters.maskDiameter * parameters.maskStepover) / 100
   const lift = Math.min(LIFT, parameters.zsafe)
   const plunge = `G01 F${number(parameters.maskVertfeed)}`

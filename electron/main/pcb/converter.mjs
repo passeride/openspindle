@@ -16,7 +16,7 @@ import {
   parameters,
   LIMITS,
 } from "../../../src/domain/pcb/manifest.mjs"
-import { maskProgram } from "./mask-paths.mjs"
+import { cutsBelowSurface, maskProgram } from "./mask-paths.mjs"
 import { runProcess } from "./runtime.mjs"
 
 export class InputError extends Error {}
@@ -473,8 +473,22 @@ export async function generate(
         )
         if (!produced.trim())
           throw new Error(`pcb2gcode produced an empty ${name}.`)
-        const laidOut = isMask(role)
-        const content = laidOut ? maskProgram(produced, parameters) : produced
+        const rings = isMask(role) ? maskProgram(produced, parameters) : null
+        // pcb2gcode's single pass plunges where it cuts: never run it in place of the rings.
+        if (isMask(role) && !rings) {
+          if (cutsBelowSurface(produced))
+            throw new Error(
+              `${names[role]}: Spinnvill could not read the openings in pcb2gcode's mask program, so it cannot lay out their passes.`
+            )
+          jobWarnings.push(
+            `${heading}${names[role]}: no opening is wide enough for the tool, so the program clears nothing.`.replace(
+              /\s+/g,
+              " "
+            )
+          )
+        }
+        const laidOut = rings !== null
+        const content = rings ?? produced
         if (role) {
           requireSingleTool(content, role)
           const wider =
