@@ -19,7 +19,7 @@ export type RuleLimit = {
 export type RuleParameter = {
   readonly id: string
   readonly label: string
-  readonly unit: "mm"
+  readonly unit: "mm" | "%"
   readonly min: number
   readonly max: number
   readonly default: number

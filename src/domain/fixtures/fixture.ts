@@ -9,6 +9,25 @@ import type { MountPoint } from "@/domain/fixtures/mount-points"
 import type { Finish } from "./machine-bed"
 
 /**
+ * How a fixture clamps the stock (`Fixture.clamping`): its clamping faces, each at `at` along
+ * `axis` of its frame (0 X, 1 Y), from `from` to `to` up its Z, all looking the way `facing`
+ * says along that axis and spanning `span` across it. Stock meets the highest face it stands at, such as a stepped jaw's
+ * set-back top for stock on its step. `closes`: it moves onto the stock, as a vise's movable jaw
+ * does (plate/closing-fixtures.ts); a fixed jaw does not.
+ */
+export type Clamping = {
+  readonly axis: 0 | 1
+  readonly facing: 1 | -1
+  readonly closes: boolean
+  readonly span: readonly [number, number]
+  readonly faces: readonly {
+    readonly at: number
+    readonly from: number
+    readonly to: number
+  }[]
+}
+
+/**
  * A fixture Spinnvill implements: what it is, how it is drawn, where a new plate puts it and
  * the points it mounts by. Each is a class of its own that holds its measurements. A profile
  * holds the definition it gives, which the user may rename or recolour, and each plate a
@@ -46,6 +65,19 @@ export abstract class Fixture {
   get solids(): readonly FixtureBounds[] | null {
     return null
   }
+
+  /**
+   * Whether it stands in other fixtures' holes, as a dowel pin does in the bed's and a
+   * bracket's: their boxes do not show their holes, so it is not taken to overlap them.
+   */
+  readonly fitsInHoles: boolean = false
+
+  /**
+   * How it clamps the stock, as a vise's jaws do: its clamping faces, and whether it closes on
+   * the stock (`Clamping`). Plates keep a closing one on the stock while it follows it, and the
+   * workholding checks measure the stock's grip against the faces. Null: it does not clamp.
+   */
+  readonly clamping: Clamping | null = null
 
   /** The definition a profile holds for it. */
   definition(): FixtureDefinition {

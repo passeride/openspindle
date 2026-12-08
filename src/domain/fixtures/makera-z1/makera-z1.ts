@@ -18,9 +18,12 @@ import { Z1DowelPin } from "./dowel-pin"
 import { Z1Firmware } from "./firmware"
 import { Z1FourthAxis } from "./fourth-axis"
 import { Z1LBracketThick, Z1LBracketThin } from "./l-bracket"
+import { Z1LowProfileVise, Z1LowProfileViseJaw } from "./low-profile-vise"
+import { Z1VacuumBed, Z1VacuumBedMdf } from "./vacuum-bed"
 import { MAKERA_CAM } from "./makera-cam"
 import { Z1MdfBed, Z1_MDF_ENTRY_POCKETS } from "./mdf-bed"
 import { Z1MdfWasteboard } from "./mdf-wasteboard"
+import { Z1Parallel } from "./parallel"
 import { Z1_GLOSSARY } from "./nc-glossary"
 import { isZ1Park, readZ1Block, z1VacuumSwitch } from "./nc-grammar"
 import { Z1_GENERIC_SPECS, Z1_PROBING_NC } from "./probing-nc"
@@ -172,6 +175,13 @@ export class MakeraZ1 extends FixtureKit {
     // Version 3 stood the pin 4 mm proud of the MDF bed (5 mm proud of the aluminium bed before).
     { fixture: new Z1DowelPin(), addedIn: 2, changedIn: 3 },
     { fixture: new Z1MdfWasteboard(), addedIn: 4 },
+    { fixture: new Z1LowProfileVise(), addedIn: 7 },
+    { fixture: new Z1LowProfileViseJaw(), addedIn: 7 },
+    { fixture: new Z1LowProfileVise("flat"), addedIn: 7 },
+    { fixture: new Z1LowProfileViseJaw("flat"), addedIn: 7 },
+    { fixture: new Z1VacuumBed(), addedIn: 8 },
+    { fixture: new Z1VacuumBedMdf(), addedIn: 8 },
+    { fixture: new Z1Parallel(), addedIn: 9 },
   ]
   /**
    * Up to the clearance Makera configures (`coordinate.clearance_z`), which the firmware's tool
