@@ -78,6 +78,7 @@ export const FIXTURE_KINDS: Array<[FixtureKind, string]> = [
   ["vise", "Vise"],
   ["vacuum-bed", "Vacuum bed"],
   ["wasteboard", "Wasteboard"],
+  ["parallel", "Parallel"],
   ["rotary", "Rotary module"],
   ["other", "Other"],
 ]
