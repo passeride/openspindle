@@ -1,3 +1,4 @@
+import type { ScrewHead } from "@/domain/plate/stock-holders"
 import type { ReferenceModel } from "@/domain/models/reference"
 import type { ToolpathBounds } from "@/domain/compile/toolpath-bounds"
 import type { Cylinder, Place, Severity } from "@/domain/diagnostics"
@@ -67,6 +68,8 @@ export type ViewerPlate = {
   deviceId: string | null
   /** Fixed machine hardware, in bed coordinates, independent of the stock's placement. */
   toolSetter?: Cylinder | null
+  /** The heads of the screws its fixtures are held down with, drawn with the fixtures. */
+  screws?: readonly ScrewHead[]
 }
 
 /**

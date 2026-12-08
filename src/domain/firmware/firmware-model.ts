@@ -22,6 +22,11 @@ export type FirmwareSetup = {
    */
   readonly solids: readonly Solid[]
   /**
+   * Bed Z of the rotation axis of the plate's 4th axis, which its firmware's 4th axis Z probe sets
+   * work Z0 on; absent without one.
+   */
+  readonly rotaryAxisZ?: number
+  /**
    * Where the tool's tip is as the program starts, in the program's coordinates from the work
    * origin: where the machine was at Run. Absent, the program starts at the work origin.
    */

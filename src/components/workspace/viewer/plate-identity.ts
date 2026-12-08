@@ -1,3 +1,4 @@
+import type { ScrewHead } from "@/domain/plate/stock-holders"
 import type { Point3 } from "@/domain/nc/gcode"
 import type {
   StoredAnchor,
@@ -114,6 +115,15 @@ const PLATE_EQUALITY: FieldEquality<ViewerPlate> = {
   ),
   anchorSetup: Object.is,
   fixtures: Object.is,
+  screws: sameList<ScrewHead>(
+    (a, b) =>
+      a.fixtureId === b.fixtureId &&
+      a.centre[0] === b.centre[0] &&
+      a.centre[1] === b.centre[1] &&
+      a.bottom === b.bottom &&
+      a.diameter === b.diameter &&
+      a.height === b.height
+  ),
   deviceId: Object.is,
   toolSetter: (a, b) =>
     a === b ||

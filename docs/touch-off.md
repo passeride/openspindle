@@ -26,7 +26,7 @@ The cutting program must explicitly change to a cutter before starting the spind
 
 The Prepare picker no longer adds Z surface operations; use the separate guide above. Existing saved **Z surface** operations still preview and run in the simulator. They are refused on physical hardware because their searches cannot enforce the checked near-surface limits. The following sections document those stored operations and their NC interpretation.
 
-**Z surface** is the stored probing strategy that touches the stock top with a Z-only probe in T0 and sets work Z0 there. Its generated NC takes one of two forms:
+**Z surface** is the stored probing strategy that touches the stock top with a Z-only probe in T0, or the 3D probe in T9999, and sets work Z0 there. Since firmware 1.1.4 (`ATCHandler`, 2026-10-08) the Z probe and auto-leveling also run with the 3D probe in T9999 held, on the same probe input, so either probe does. Its generated NC takes one of two forms:
 
 - From a stored anchor, on a plate whose program sets work X and Y from its anchors ([stored anchors](stored-anchors.md#work-origin-from-an-anchor)), where the touch point has work coordinates, the firmware's own Z probe (`M495`) touches, as Makera Studio runs it before its auto-level, and the machine reports the touch ([the Z1's Z probe](#the-z1s-z-probe)).
 - Anywhere else, from the probe position or from an anchor on a plate whose program does not set work X and Y (such as one holding the factory-default anchors), Spinnvill's own touch: a fast and a slow `G38.2` touch straight down, then `G10 L20 P0 Z0` ([Spinnvill's touch](#spinnvills-touch)).
@@ -37,7 +37,7 @@ The operation stays the same either way: placing it at a stored anchor, or readi
 
 | Setting          | Meaning                                                                                                                         | Range     | Default   |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- | --------- | --------- |
-| Probe travel     | How far the fast touch searches down before the machine alarms (Spinnvill's touch only)                                       | 1–150 mm  | 108 mm    |
+| Probe travel     | How far the fast touch searches down before the machine alarms (Spinnvill's touch only)                                         | 1–150 mm  | 108 mm    |
 | Clearance height | The lift above the probed surface once work Z is set                                                                            | 0.5–50 mm | 5 mm      |
 | Relative to      | Where the probe touches: the probe position, or one of the machine's stored anchors with X and Y from it, as for the height map |           | See below |
 
@@ -129,7 +129,7 @@ The firmware's routine replies to every connection, even from a played file, so 
 
 ## Sections and combining
 
-The touches, the back-off, `G10 L20` and the lift, or the `M495` block, form one section, **Z-height probing**, in the Plates list, the G-code list and the Job timeline. When a plate combines operations, only a Z surface operation may contain these probing and work-offset codes, with T0 active and a stopped spindle: a plain NC file with them is refused.
+The touches, the back-off, `G10 L20` and the lift, or the `M495` block, form one section, **Z-height probing**, in the Plates list, the G-code list and the Job timeline. When a plate combines operations, only a Z surface operation may contain these probing and work-offset codes, with T0 or T9999 active and a stopped spindle: a plain NC file with them is refused.
 
 ## Order with a height grid
 

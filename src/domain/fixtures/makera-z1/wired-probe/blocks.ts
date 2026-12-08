@@ -14,8 +14,13 @@ export const FIRMWARE_ROUTINE = 495
 export const GRID = 32
 /** Straight probing moves that stop at a touch. */
 export const TOUCH_CODES: readonly number[] = [38.2, 38.3, 38.4, 38.5]
-/** M370 clears height compensation; M494, M494.1 and M494.2 switch the probe's indicator. */
-export const PROBE_SETUP_CODES: readonly number[] = [370, 494, 494.1, 494.2]
+/**
+ * M370 clears height compensation; M494, M494.1 and M494.2 switch the probe's indicator; M491
+ * measures the held probe on the tool setter and halts unless its input fired there.
+ */
+export const PROBE_SETUP_CODES: readonly number[] = [
+  370, 491, 494, 494.1, 494.2,
+]
 
 type Words = readonly Pick<NcWord, "letter" | "value">[]
 

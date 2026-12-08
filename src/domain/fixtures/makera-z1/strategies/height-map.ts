@@ -153,7 +153,8 @@ export const HEIGHT_MAP: ProbingMethod<"grid", GridParams, GridSpecs> = {
   strategies: ["height-map"],
   description:
     "The machine probes the grid itself, reports the height map and compensates later cuts for it.",
-  accepts: ({ touch }) => touch === "z",
+  // A Z touch probe in T0, or the 3D probe in T9999, which the firmware runs it with since 1.1.4.
+  accepts: () => true,
   reportsMeasurements: (params, plate) => {
     const plan = planGrid(params, placementContext(plate), GRID_PARAMETERS)
     return plan.ok && plan.start.kind === "anchor" && plan.start.work !== null

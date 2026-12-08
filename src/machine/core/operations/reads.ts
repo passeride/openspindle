@@ -56,11 +56,15 @@ export async function readAnchorConfiguration(
   )
   requireAdmission(context, { key: "readAnchors" }, before)
   const values = await readAnchorValues(context, anchors)
+  const rotary = await readRotary(context, anchors)
   const slots = anchors.added
     ? await readAddedSlots(context, anchors)
     : undefined
   try {
-    return withAdded(anchors.build(values, clock.now()), slots)
+    return withRotary(
+      withAdded(anchors.build(values, clock.now()), slots),
+      rotary
+    )
   } catch {
     throw new MachineError(
       "rejected",
@@ -74,17 +78,44 @@ export async function readAnchorValues(
   context: OperationContext,
   anchors: AnchorSettings
 ): Promise<number[]> {
+  const values = await readSettings(context, anchors, anchors.keys, false)
+  return values.map((value) => value ?? 0)
+}
+
+/**
+ * Where the machine has its 4th axis module (`AnchorSettings.rotaryKeys`), undefined when it
+ * keeps none or any of them is unset or invalid.
+ */
+export async function readRotary(
+  context: OperationContext,
+  anchors: AnchorSettings
+): Promise<[number, number, number] | undefined> {
+  if (!anchors.rotaryKeys) return undefined
+  const values = await readSettings(context, anchors, anchors.rotaryKeys, true)
+  const [x, y, z] = values
+  return x === null || y === null || z === null || values.length !== 3
+    ? undefined
+    : [x, y, z]
+}
+
+/** Settings' values, in order; null for one unset or invalid where `optional`, else it fails. */
+async function readSettings(
+  context: OperationContext,
+  anchors: AnchorSettings,
+  keys: readonly string[],
+  optional: boolean
+): Promise<(number | null)[]> {
   const { session, signal } = context
-  const values: number[] = []
+  const values: (number | null)[] = []
   try {
-    for (const key of anchors.keys) {
+    for (const key of keys) {
       const current = session.store.telemetry
       if (current?.state !== "Idle" || current.job !== null)
         throw new MachineError(
           "cancelled",
           "Anchor retrieval stopped because the device is no longer idle. Retry when it is idle."
         )
-      const reply = session.request<number>(
+      const reply = session.request<number | null>(
         [anchors.query(key)],
         (event) => {
           if (event.kind === "config-error")
@@ -106,6 +137,7 @@ export async function readAnchorValues(
           const value = anchors.parse(text, key)
           if (value === undefined)
             return anchors.isReply(text) ? "consumed" : "ignored"
+          if (value === null && optional) return { done: null }
           if (value === null)
             return {
               fail: new MachineError(
@@ -128,6 +160,13 @@ export async function readAnchorValues(
   }
   return values
 }
+
+/** The anchors with where the machine has its 4th axis module, when it keeps that. */
+export const withRotary = (
+  configuration: AnchorConfiguration,
+  rotary: [number, number, number] | undefined
+): AnchorConfiguration =>
+  rotary ? { ...configuration, rotary } : configuration
 
 /** The anchors a machine's places hold, each with its place; the first of an id counts. */
 export function withAdded(

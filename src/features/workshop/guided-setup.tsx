@@ -10,7 +10,7 @@ import {
   useWorkspaceStore,
 } from "@/app/workspace/workspace-context"
 import { targetPlate } from "@/app/workspace/defaults"
-import type { PlateSetup } from "@/domain/plate/plate"
+import type { Plate, PlateSetup } from "@/domain/plate/plate"
 import { touchesOffWorkZ } from "@/domain/plate/work-origin"
 import { useImportContext } from "@/features/shell/use-import"
 import { AppDialog } from "@/features/shell/app-dialog"
@@ -23,6 +23,7 @@ import {
 import { PlateFixturesPanel } from "@/features/prepare/inspector/plate-fixtures-panel"
 import { PlateToolsPanel } from "@/features/prepare/inspector/plate-tools-panel"
 import { HeightMapFacts } from "@/components/workspace/height-map-grid"
+import { RotarySetup, hasRotary } from "./rotary-setup"
 
 const STEPS = [
   {
@@ -36,6 +37,12 @@ const STEPS = [
     name: "Workholding",
     explanation:
       "Place the modeled bed and clamps where you will install them. Check that the real stock is secure and the tool can reach its cuts. The model does not confirm physical clamping.",
+  },
+  {
+    id: "rotary",
+    name: "4th axis",
+    explanation:
+      "Take the MDF bed off and mount the 4th axis module on the aluminium bed, where the machine's configuration has it, and plug it in. Choose which way the chuck's jaws are on, seat the stock's end against the chuck on a seat point, and bring the tailstock up to its other end. Home the machine with the module plugged in: homing finds the module and homes A. 4th axis programs have work zero on the rotation axis, usually at the stock's end; the touch-off probe then touches the chuck, sets work Z0 on the axis and A's zero at its home.",
   },
   {
     id: "origin",
@@ -57,17 +64,27 @@ const STEPS = [
   },
 ] as const
 
+/** Where a plate's touch-off sets work Z0: on the 4th axis's rotation axis, else the stock top. */
+const touchOffLock = (plate: Plate) =>
+  hasRotary(plate)
+    ? "Touch-off sets work Z0 on the rotation axis."
+    : "Touch-off sets work Z0 on the stock top."
+
 export function GuidedSetup({ onClose }: { onClose: () => void }) {
   const workspace = useWorkspaceStore()
   const selected = useWorkspace(selectedPlate)
   const context = useImportContext()
   const navigate = useNavigate()
   const [step, setStep] = useState(0)
-  const current = STEPS[step]
   const [plateId, setPlateId] = useState(() => selected?.id ?? null)
   const plate = useWorkspace((state) =>
     state.plates.find((item) => item.id === plateId)
   )
+  // The 4th axis step is there for a plate with a 4th axis.
+  const steps = STEPS.filter(
+    (item) => item.id !== "rotary" || (plate && hasRotary(plate))
+  )
+  const current = steps[Math.min(step, steps.length - 1)]
   if (!plate)
     return (
       <AppDialog title="Guided setup" onClose={onClose}>
@@ -101,9 +118,7 @@ export function GuidedSetup({ onClose }: { onClose: () => void }) {
   }
   const stock = plate.setup.stock
   const zLock =
-    stock && touchesOffWorkZ(plate)
-      ? "Touch-off sets work Z0 on the stock top."
-      : undefined
+    stock && touchesOffWorkZ(plate) ? touchOffLock(plate) : undefined
   return (
     <AppDialog
       title="Guided setup"
@@ -118,7 +133,7 @@ export function GuidedSetup({ onClose }: { onClose: () => void }) {
           >
             Back
           </Button>
-          {step < STEPS.length - 1 ? (
+          {step < steps.length - 1 ? (
             <Button onClick={() => setStep(step + 1)}>Next</Button>
           ) : (
             <Button
@@ -137,12 +152,12 @@ export function GuidedSetup({ onClose }: { onClose: () => void }) {
         <Tabs
           value={current.id}
           onValueChange={(value) => {
-            const next = STEPS.findIndex((item) => item.id === value)
+            const next = steps.findIndex((item) => item.id === value)
             if (next >= 0) setStep(next)
           }}
         >
           <TabsList>
-            {STEPS.map((item) => (
+            {steps.map((item) => (
               <TabsTrigger key={item.id} value={item.id}>
                 {item.name}
               </TabsTrigger>
@@ -161,6 +176,9 @@ export function GuidedSetup({ onClose }: { onClose: () => void }) {
           </>
         )}
         {current.id === "workholding" && <PlateFixturesPanel plate={plate} />}
+        {current.id === "rotary" && (
+          <RotarySetup plate={plate} onChange={change} />
+        )}
         {current.id === "origin" && (
           <>
             <WorkOriginFields

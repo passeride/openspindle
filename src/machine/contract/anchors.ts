@@ -60,6 +60,12 @@ export const AnchorConfigurationSchema = z.object({
     .max(ADDED_ANCHOR_LIMIT)
     .refine(uniqueAnchorIds, "Each added anchor needs its own id.")
     .optional(),
+  /**
+   * Where the machine has its 4th axis module, from its first anchor: the X its chuck seats the
+   * stock at, the Y of its rotation axis, and how far above the axis its own Z probe touches the
+   * chuck; absent when it keeps none.
+   */
+  rotary: z.tuple([Coordinate, Coordinate, Coordinate]).optional(),
   fetchedAt: z.number().nonnegative(),
 })
 export type AnchorConfiguration = z.infer<typeof AnchorConfigurationSchema>

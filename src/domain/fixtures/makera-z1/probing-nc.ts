@@ -88,11 +88,28 @@ export const TRACE_PARAMETERS: OutlineSpecs = {
 export const Z1_PROBING_NC: ProbingNc = {
   /**
    * M5 stops the spindle, G21 G90 selects millimetres and absolute distances, and M6 changes to
-   * the probe by hand: the firmware calibrates it on the tool setter and returns over where the
-   * change began (`fill_change_scripts`, `fill_cali_scripts`). A probe already held changes
-   * nothing.
+   * the probe by hand: the firmware measures it on the tool setter, then halts ("Probe dead or
+   * not set", M492.3) unless the probe's own input fired as it touched the setter, and returns
+   * over where the change began (`fill_change_scripts`, `fill_cali_scripts` for T0 or T9999). A
+   * probe already held changes nothing, so M491 then runs the same measurement and check
+   * (`fill_cali_scripts` for the held tool). A dead or unplugged probe stops on the setter, never
+   * on the stock.
    */
-  select: (probe) => ["M5", "G21 G90", `M6 T${probe.number}`],
+  select: (probe) => ["M5", "G21 G90", `M6 T${probe.number}`, "M491"],
+  /**
+   * M491 repeats what a change that changes tools did, so combining leaves it out after one. M6
+   * changes tools after a change to another tool, and, in a Spinnvill job, as the program's first
+   * change before the spindle starts, since the job clears the held tool for it first on the Z1,
+   * which changes tools by hand (its tool reset). Otherwise the probe may already be held: after
+   * an earlier change to it, from before the run where the spindle starts before the first
+   * change, or in an exported program, which no tool reset precedes. There M491 stays.
+   */
+  measuredByChange: (words, { tool, previous, spindleStarted, job }) => {
+    if (!words.some((word) => word.letter === "M" && word.value === 491))
+      return false
+    if (previous === null) return job && !spindleStarted
+    return previous !== tool
+  },
   /**
    * M494.0 switches the probe's laser on. It is not queued with the moves, so nothing switches it
    * off again: the firmware does that itself after five minutes or at the next tool change.
