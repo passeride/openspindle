@@ -18,6 +18,7 @@ import { Z1DowelPin } from "./dowel-pin"
 import { Z1Firmware } from "./firmware"
 import { Z1FourthAxis } from "./fourth-axis"
 import { Z1LBracketThick, Z1LBracketThin } from "./l-bracket"
+import { Z1LowProfileVise, Z1LowProfileViseJaw } from "./low-profile-vise"
 import { MAKERA_CAM } from "./makera-cam"
 import { Z1MdfBed, Z1_MDF_ENTRY_POCKETS } from "./mdf-bed"
 import { Z1MdfWasteboard } from "./mdf-wasteboard"
@@ -172,6 +173,10 @@ export class MakeraZ1 extends FixtureKit {
     // Version 3 stood the pin 4 mm proud of the MDF bed (5 mm proud of the aluminium bed before).
     { fixture: new Z1DowelPin(), addedIn: 2, changedIn: 3 },
     { fixture: new Z1MdfWasteboard(), addedIn: 4 },
+    { fixture: new Z1LowProfileVise(), addedIn: 7 },
+    { fixture: new Z1LowProfileViseJaw(), addedIn: 7 },
+    { fixture: new Z1LowProfileVise("flat"), addedIn: 7 },
+    { fixture: new Z1LowProfileViseJaw("flat"), addedIn: 7 },
   ]
   /**
    * Up to the clearance Makera configures (`coordinate.clearance_z`), which the firmware's tool
