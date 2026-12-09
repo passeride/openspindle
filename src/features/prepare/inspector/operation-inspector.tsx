@@ -26,6 +26,8 @@ import { DiagnosticsList } from "./diagnostics-list"
 import { NameField } from "@/components/name-field"
 import { OperationEditor } from "./operation-editors"
 import { OperationToolsPanel } from "./operation-tools-panel"
+import { operationLabel } from "@/domain/operations/operation-label"
+import { RunOperationMenu } from "../run-operation"
 
 const SUPPRESS_HINT =
   "Kept on the plate, but left out of its program: Run, NC export and their checks skip it."
@@ -194,11 +196,14 @@ export function OperationInspector({
   operation,
   panel,
   onPanel,
+  run = true,
 }: {
   plate: Plate
   operation: Operation
   panel: PrepareSearch["panel"]
   onPanel: (panel: PrepareSearch["panel"]) => void
+  /** Whether it offers Run; false where the panel round it runs the operation already. */
+  run?: boolean
 }) {
   const diagnostics = inspectorDiagnostics(
     useKeyedDiagnostics(plate),
@@ -236,6 +241,15 @@ export function OperationInspector({
           plate={plate}
           operation={operation}
         />
+        {run && (
+          <div className="flex">
+            <RunOperationMenu
+              plate={plate}
+              operation={operation}
+              label={operationLabel(operation)}
+            />
+          </div>
+        )}
         <OperationPaths
           key={`${operation.id}-paths`}
           plate={plate}

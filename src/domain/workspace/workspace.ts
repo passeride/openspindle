@@ -1,3 +1,5 @@
+import { withClosedFixtures } from "../plate/closing-fixtures"
+import { withStockHolders } from "../plate/stock-holders"
 import type { HeightMap, RuleSettings } from "@/machine/contract"
 import type { StoredAnchorSetup } from "@/domain/anchors/stored-anchors"
 import type {
@@ -6,6 +8,11 @@ import type {
 } from "@/domain/fixtures/definitions"
 import { withInstanceOrigin } from "@/domain/fixtures/definitions"
 import type { Tool } from "@/domain/tools/tool"
+import {
+  LASER_MATERIAL_LIMIT,
+  LaserMaterialSchema,
+} from "@/domain/laser/laser-material"
+import type { LaserMaterial } from "@/domain/laser/laser-material"
 import type { Stock } from "@/domain/stock/stock"
 import type { MarkedStock } from "@/domain/nc/stock-markers"
 import { kitForPlate } from "../fixtures/catalog"
@@ -39,6 +46,7 @@ import {
 } from "../plate/plate-fixtures"
 import type { FixturePatch } from "../plate/plate-fixtures"
 import { moveSetupItem } from "../plate/setup-items"
+import { withProbingOnStock } from "../probing/follow-stock"
 import type { SetupItemRef } from "../plate/setup-items"
 import { plateAnchors } from "../plate/bed-setup"
 import type { BedSetupAnchors } from "../plate/bed-setup"
@@ -47,6 +55,9 @@ import {
   withAnchors,
   withTouchedWorkOrigin,
 } from "../plate/work-origin"
+import { pendingWhenEmpty } from "../pcb/generation"
+import { withStepsDone } from "../pcb/progress"
+import type { PcbTabStepId } from "../pcb/progress"
 import { fail, normalizeText, ok, schemaIssue } from "../primitives"
 import {
   RuleSettingsSchema,
@@ -80,6 +91,8 @@ export type WorkspaceState = {
   readonly stocks: readonly Stock[]
   readonly defaultToolId: string | null
   readonly defaultStockId: string | null
+  /** The laser material library: settings by material and purpose, kept beside the tools. */
+  readonly laserMaterials: readonly LaserMaterial[]
   readonly project: WorkspaceProject
   readonly heightMaps: Readonly<Record<string, HeightMap>>
   /**
@@ -217,6 +230,12 @@ export type WorkspaceCommand =
       /** Only connection adoption replaces the empty starter plate's default fixtures. */
       readonly useDefaults?: boolean
     }
+  /** Marks steps of making the plate's PCB done, or not done (the PCB tab's progress). */
+  | ({
+      readonly type: "plate.pcbProgress"
+      readonly steps: readonly PcbTabStepId[]
+      readonly done: boolean
+    } & PlateTarget)
   | ({
       readonly type: "operation.add"
       readonly operation: Operation
@@ -285,6 +304,11 @@ export type WorkspaceCommand =
       readonly type: "library.stocks"
       readonly stocks: readonly Stock[]
       readonly defaultStockId?: string | null
+    }
+  /** The laser material library, replaced: each material valid, ids unique. */
+  | {
+      readonly type: "library.laserMaterials"
+      readonly materials: readonly LaserMaterial[]
     }
   | {
       /** Saved as a project file. */
@@ -428,7 +452,10 @@ function updatePlate(
   return ok(next.value === plate ? state : replacePlate(state, next.value))
 }
 
-/** The plate with the setup `change` makes of its own, held to the schema storage checks. */
+/**
+ * The plate with the setup `change` makes of its own, held to the schema storage checks. Probing
+ * that probed the stock moves with it (`withProbingOnStock`).
+ */
 function updateSetup(
   state: WorkspaceState,
   plateId: string,
@@ -439,7 +466,8 @@ function updateSetup(
     if (!setup.ok) return setup
     if (setup.value === plate.setup) return ok(plate)
     const issue = schemaIssue(PlateSetupSchema, setup.value)
-    return issue ? fail(issue) : ok({ ...plate, setup: setup.value })
+    if (issue) return fail(issue)
+    return ok(withProbingOnStock(plate.setup, { ...plate, setup: setup.value }))
   })
 }
 
@@ -448,7 +476,10 @@ function updateSetup(
  * command brings in (plates, operations, sources, setups, groups, names) is held to the same
  * schemas storage checks on load, so nothing the workspace accepts is dropped on restart;
  * typed names are normalised rather than refused. Every plate a command brings in or changes,
- * opened projects' too, keeps the work origin its touch-off sets (`withTouchedWorkOrigin`).
+ * opened projects' too, keeps the work origin its touch-off sets (`withTouchedWorkOrigin`), and
+ * its fixtures that close on the stock, such as a vise's movable jaw, on it (`withClosedFixtures`);
+ * a plate a command changes has its top clamps and L-brackets that follow the stock placed on it
+ * (`withStockHolders`).
  */
 export function applyCommand(
   state: WorkspaceState,
@@ -457,15 +488,22 @@ export function applyCommand(
   const result = commandResult(state, command)
   if (!result.ok || result.value === state) return result
   const { plates } = result.value
-  const kept = plates.map((plate) =>
-    state.plates.includes(plate) ? plate : withTouchedWorkOrigin(plate)
-  )
+  const kept = plates.map((plate) => {
+    if (state.plates.includes(plate)) return plate
+    const before = state.plates.find((item) => item.id === plate.id)
+    return withTouchedWorkOrigin(
+      withStockHolders(before, withClosedFixtures(before, plate))
+    )
+  })
   return kept.every((plate, index) => plate === plates[index])
     ? result
     : ok({ ...result.value, plates: kept })
 }
 
-/** What one command makes of the workspace, before plates keep their touched work origin. */
+/**
+ * What one command makes of the workspace, before plates keep their touched work origin and
+ * their closing fixtures on the stock.
+ */
 function commandResult(
   state: WorkspaceState,
   command: WorkspaceCommand
@@ -672,7 +710,7 @@ function commandResult(
           command.useDefaults &&
           plate.example &&
           !plate.operations.length &&
-          !setup.stock &&
+          (!setup.stock || setup.stockSource === "example") &&
           (!sameDevice || !setup.bedSetupId)
         const bedSetupId =
           sameDevice && !defaults
@@ -727,6 +765,23 @@ function commandResult(
           notices: plate.notices.filter((item) => item.id !== command.noticeId),
         })
       )
+    case "plate.pcbProgress":
+      return updatePlate(state, command.plateId, (plate) => {
+        const before = plate.pcbProgress?.done ?? []
+        const progress = withStepsDone(
+          plate.pcbProgress,
+          command.steps,
+          command.done
+        )
+        const after = progress?.done ?? []
+        if (
+          after.length === before.length &&
+          after.every((step, index) => step === before[index])
+        )
+          return ok(plate)
+        const { pcbProgress: _progress, ...rest } = plate
+        return ok(progress ? { ...rest, pcbProgress: progress } : rest)
+      })
     case "operation.add":
       return updatePlate(state, command.plateId, (plate) => {
         if (plate.operations.length >= 100)
@@ -735,16 +790,16 @@ function commandResult(
           return fail("The plate already holds this operation.")
         const issue = schemaIssue(OperationSchema, command.operation)
         if (issue) return fail(`${command.operation.name}: ${issue}`)
+        const operation = {
+          ...command.operation,
+          source: pendingWhenEmpty(command.operation.source),
+        }
         const operations = [...plate.operations]
-        operations.splice(
-          command.index ?? operations.length,
-          0,
-          command.operation
-        )
+        operations.splice(command.index ?? operations.length, 0, operation)
         return ok(
           rebind(
             { ...plate, operations, example: false },
-            command.operation,
+            operation,
             state.tools,
             command.preferredTools
           )
@@ -844,7 +899,9 @@ function commandResult(
           const issue = schemaIssue(OperationSourceSchema, command.source)
           return issue
             ? fail(issue)
-            : ok(revise(operation, { source: command.source }))
+            : ok(
+                revise(operation, { source: pendingWhenEmpty(command.source) })
+              )
         },
         true
       )
@@ -897,6 +954,17 @@ function commandResult(
             ? state.defaultStockId
             : command.defaultStockId,
       })
+    case "library.laserMaterials": {
+      const issue = schemaIssue(
+        LaserMaterialSchema.array().max(LASER_MATERIAL_LIMIT),
+        command.materials
+      )
+      if (issue) return fail(issue)
+      const ids = new Set(command.materials.map((material) => material.id))
+      if (ids.size !== command.materials.length)
+        return fail("Two laser materials have the same id.")
+      return ok({ ...state, laserMaterials: command.materials })
+    }
     case "project.saved":
       return ok({
         ...state,

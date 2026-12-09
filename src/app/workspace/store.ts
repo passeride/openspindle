@@ -66,6 +66,7 @@ function mergeKey(command: WorkspaceCommand): string | null {
       return `${command.type}:${command.plateId}:${command.operationId}`
     case "library.tools":
     case "library.stocks":
+    case "library.laserMaterials":
     case "ruleSettings.set":
       return command.type
     case "batch": {

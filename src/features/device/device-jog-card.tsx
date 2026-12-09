@@ -15,6 +15,7 @@ import type {
 import { OptionSelect } from "@/components/option-select"
 import { AXIS_COLORS } from "@/components/workspace/axis-label"
 import { ReasonButton } from "@/components/workspace/reason-button"
+import { openDialog } from "@/features/shell/dialogs"
 import { ControlCard } from "./device-control-card"
 import { GamepadStepControls } from "./gamepad-step-controls"
 
@@ -206,11 +207,20 @@ export function DeviceJogCard({
             <FieldLabel id={`${fieldId}-go-to`} className="w-14 shrink-0">
               Go to
             </FieldLabel>
-            <div className="flex w-full gap-1">
+            <div className="flex w-full flex-wrap gap-1">
               <GoToButton target="clearance" text="Clearance" {...goTo} />
               <GoToButton target="origin" text="Origin" {...goTo} />
               <GoToButton target="anchor1" text="Anchor 1" {...goTo} />
               <GoToButton target="anchor2" text="Anchor 2" {...goTo} />
+              <Button
+                variant="outline"
+                size="sm"
+                className="flex-1"
+                title="Coordinates you enter, or a point of a plate"
+                onClick={() => openDialog({ kind: "go-to" })}
+              >
+                Coordinates…
+              </Button>
             </div>
           </Field>
         </FieldGroup>

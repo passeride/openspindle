@@ -88,6 +88,11 @@ export class PartedCompletion implements CompletionTracker {
   private ended: { phase: JobPhase; error: string | null } | null = null
   /** The next part went to a start; until it begins, no other start gets it. */
   private claimed = false
+  /**
+   * The part followed when the connection was lost is over though its end was not observed: it
+   * had played its last line, or the user continues with the next part (`afterLoss`).
+   */
+  private over = false
 
   constructor(program: PreparedProgram, create: PartTracker) {
     this.program = program
@@ -105,14 +110,32 @@ export class PartedCompletion implements CompletionTracker {
   private get between(): boolean {
     return (
       this.ended === null &&
-      this.current?.update.phase === "completed" &&
+      (this.over || this.current?.update.phase === "completed") &&
       this.index < this.parts.length - 1
     )
+  }
+
+  /** A part before the last is over and the next has not begun: nothing plays. */
+  get partOver(): boolean {
+    return this.between
   }
 
   /** Between parts, with no start of the next part yet. */
   get awaitingNext(): boolean {
     return this.between && !this.claimed
+  }
+
+  /** The part followed played its last line: its done snapshot was seen, or it completed. */
+  get partPlayed(): boolean {
+    const phase = this.current?.update.phase
+    return (
+      phase === "finishing" || phase === "cleaning" || phase === "completed"
+    )
+  }
+
+  /** The index of the part after the one followed; null for the last. */
+  get nextPart(): number | null {
+    return this.index < this.parts.length - 1 ? this.index + 1 : null
   }
 
   /** The next part's index for one start, or null when no part waits for one. */
@@ -133,6 +156,7 @@ export class PartedCompletion implements CompletionTracker {
   /** Follows part `index` from its play, with the bed cleaning observed before it. */
   begin(index: number, bedClean: boolean | null) {
     this.claimed = false
+    this.over = false
     const previous = this.current
     if (previous) {
       const part = this.parts[this.index]
@@ -181,23 +205,24 @@ export class PartedCompletion implements CompletionTracker {
     // Between parts the job is not finishing: the next part is about to start.
     if (!last && (phase === "finishing" || phase === "cleaning"))
       phase = "running"
-    if (!last && phase === "completed") phase = "starting"
+    if (!last && (phase === "completed" || this.over)) phase = "starting"
     if (this.ended) phase = this.ended.phase
+    // A part over without its end observed waits for nothing, and its loss is no longer news.
+    const wait = this.over ? null : (inner?.wait ?? null)
+    const error = this.over ? null : (inner?.error ?? null)
     return {
       phase,
       progress: this.progress(inner?.progress ?? null) ?? this.carried,
       resumedLine:
         mapLine(part, inner?.resumedLine ?? null) ?? this.carriedResume,
-      wait: inner?.wait
-        ? { ...inner.wait, line: mapLine(part, inner.wait.line) }
-        : null,
+      wait: wait ? { ...wait, line: mapLine(part, wait.line) } : null,
       faults: [...this.faults, ...(inner?.faults ?? []).map(mapFault(part))],
       measurements: [
         ...this.measurements,
         ...(inner?.measurements ?? []).map(mapMeasurement(part)),
       ].slice(0, MAX_MEASUREMENTS),
       overdue: inner?.overdue ?? false,
-      error: this.ended?.error ?? inner?.error ?? null,
+      error: this.ended?.error ?? error,
       nearEnd: inner?.nearEnd ?? false,
     }
   }
@@ -233,10 +258,33 @@ export class PartedCompletion implements CompletionTracker {
     if (this.between)
       this.ended = {
         phase: "lost",
-        error: `Connection lost before part ${this.index + 2} of ${this.parts.length} started. Check the machine before reconnecting.`,
+        error: `Connection lost before part ${this.index + 2} of ${this.parts.length} started. Once connected again, Spinnvill starts it if the machine plays no file.`,
       }
     else this.current?.disconnected()
     return this.update
+  }
+
+  /**
+   * The machine still plays the part followed when the connection was lost: it is followed again,
+   * and the parts after it play as before once it completes.
+   */
+  reconnected() {
+    if (this.between) return
+    this.current?.reconnected()
+  }
+
+  /**
+   * After a lost connection, the part followed is over though its end was not observed: it had
+   * played its last line (or completed) and the machine plays no file now, or the user continues
+   * with the next part. The next part waits for one start, as after a part that completed; false
+   * when no part follows.
+   */
+  afterLoss(): boolean {
+    if (this.nextPart === null) return false
+    this.ended = null
+    this.claimed = false
+    this.over = true
+    return true
   }
 
   tick(now: number): CompletionUpdate {

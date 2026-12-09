@@ -69,6 +69,15 @@ export const TelemetrySchema = z.object({
   /** The tool a manual tool change is waiting for. */
   requestedTool: reading,
   laserMode: flag,
+  /**
+   * A laser module, not a cutting tool, is in the spindle (or laser mode is on): the spindle
+   * cannot run, and the machine's M3 switches the laser instead. Its firmware adapter decides.
+   */
+  laserInstalled: flag,
+  /** The laser's output now, in percent of full power. */
+  laserPower: reading,
+  /** The laser power scale (Z1: M325), in percent; the spindle override does not apply to it. */
+  laserPowerScale: reading,
   vacuumAuto: flag,
   blowingAuto: flag,
   bedCleanAuto: flag,

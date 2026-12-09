@@ -1,5 +1,6 @@
 import { formatMillimetres } from "../../../geometry/millimetres"
 import type { AnchorStart } from "../../../probing/placement"
+import { CLEARANCE_Z } from "../work-envelope"
 
 /**
  * Machine Z the Z1 moves in (G53): the firmware stops a move above Z -1, its soft limit, and
@@ -7,12 +8,8 @@ import type { AnchorStart } from "../../../probing/placement"
  */
 export { MACHINE_Z } from "../work-envelope"
 
-/**
- * Where probing rises to before it moves in X and Y, as Makera Studio's probing does: the
- * clearance Makera configures (`coordinate.clearance_z`), 2 mm under the soft limit so height
- * compensation cannot lift a G53 move past it.
- */
-export const CLEARANCE_Z = -3
+/** Where probing rises to before it moves in X and Y, as Makera Studio's probing does. */
+export { CLEARANCE_Z }
 
 /**
  * Ordinary queued moves to an anchored start, a touch point's or a 3D probing routine's: up to

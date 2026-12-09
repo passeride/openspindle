@@ -14,6 +14,7 @@ import {
   duplicateTool,
   toToolDraft,
   toolIssueMessage,
+  withRoundedPresets,
 } from "@/domain/tools/tool"
 import type { Tool, ToolDraft } from "@/domain/tools/tool"
 import {
@@ -240,6 +241,26 @@ export function useToolLibrary({
     importNotes: feedback.importNotes,
     unsavedChangesPrompt: pending !== null,
     canUndoDelete: deletedStep !== null,
+    /** Saved tools with presets of fractional speeds or finer feeds than `roundedPreset` keeps. */
+    unroundedTools: tools.filter((tool) => withRoundedPresets(tool) !== tool)
+      .length,
+    /** Rounds the saved tools' presets (`withRoundedPresets`), as one undoable library change. */
+    roundPresets: () =>
+      guard((library) => {
+        const rounded = library.map(withRoundedPresets)
+        const count = rounded.filter(
+          (tool, index) => tool !== library[index]
+        ).length
+        if (!count) return
+        onChange(rounded)
+        const open = rounded.find((tool) => tool.id === editing?.id)
+        if (open) edit(open)
+        setFeedback((previous) => ({
+          ...previous,
+          status: `Rounded the presets of ${plural(count, "tool")}`,
+          errors: [],
+        }))
+      }),
     guard,
     newTool: () =>
       guard((library) => {

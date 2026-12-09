@@ -4,7 +4,13 @@ import { COORDINATE_LIMIT } from "../../../primitives"
 import { PROBE_START } from "../../../probing/preview"
 import type { ProbeAt, ProbeGrid } from "../../../probing/preview"
 import type { GCodeProgram } from "@/domain/nc/gcode"
-import { FIRMWARE_ROUTINE, GRID, probeFields } from "./blocks"
+import {
+  FIRMWARE_ROUTINE,
+  GRID,
+  isLocateGrid,
+  probeFields,
+  setsProbeSearch,
+} from "./blocks"
 import { isMachineTravel, scanBlocks, travelTarget } from "./scan"
 
 /**
@@ -86,7 +92,8 @@ function gridFrom<TFrame extends "probe" | "machine">(
  * G53 XY move establishes that start in machine coordinates. Initial contact
  * cycles and unknown machine Z travel are not fabricated as grid samples.
  * The firmware's own auto-leveling (M495 with A/B/I/J) probes the same grid from its
- * X Y; only right after such a G53 travel is that on the bed.
+ * X Y; only right after such a G53 travel is that on the bed. The search limit (M670 Z) and the
+ * micrometre grid that finds the stock first keep the probe where the travel left it.
  */
 export function g32Grids(
   program: GCodeProgram
@@ -96,10 +103,14 @@ export function g32Grids(
   let scale: number | null = null
   let machineStart: XY<"machine"> | null = null
   for (const block of scanBlocks(program)) {
-    const positionedStart = machineStart
+    const positionedStart: XY<"machine"> | null = machineStart
     machineStart = null
     if (!block) continue
     const { words, gCodes, mCodes } = block
+    if (setsProbeSearch(words) || isLocateGrid(words)) {
+      machineStart = positionedStart
+      continue
+    }
     // Of G20 and G21 in one block, the later one sets the units.
     for (const code of gCodes) {
       if (code === 20) scale = 25.4

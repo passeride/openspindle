@@ -16,6 +16,10 @@ import { validateGlb } from "@/formats/models/glb"
 import { TOOL_MODEL_BYTES, isTool } from "@/domain/tools/tool"
 import type { Tool } from "@/domain/tools/tool"
 import { StockSchema } from "@/domain/stock/stock"
+import {
+  LASER_MATERIAL_LIMIT,
+  LaserMaterialSchema,
+} from "@/domain/laser/laser-material"
 import { fromBase64 } from "../base64-json"
 import { upgradeTool } from "../tool-library/upgrade"
 import { PROJECT_LIMITS } from "./step-nc"
@@ -27,8 +31,10 @@ import { PROJECT_LIMITS } from "./step-nc"
  * Version 10: a probing operation's strategy is what it does, not who writes its NC.
  * Version 12: reference geometry and material appearance are retained on each plate.
  * Version 11: an operation can be suppressed, which an earlier version would run.
+ * Version 13: the laser material library; earlier projects have none.
+ * Version 14: a plate's PCB progress, the steps of making its board done; earlier plates have none.
  */
-export const PROJECT_SCHEMA_VERSION = 12
+export const PROJECT_SCHEMA_VERSION = 14
 
 /** The workspace fields a project stores exactly as the workspace holds them. */
 type WorkspaceData = Pick<
@@ -39,6 +45,7 @@ type WorkspaceData = Pick<
   | "stocks"
   | "defaultToolId"
   | "defaultStockId"
+  | "laserMaterials"
   | "heightMaps"
   | "ruleSettings"
 >
@@ -162,6 +169,11 @@ function consistencyIssues(document: ProjectDocument): Issue[] {
       "default tool"
     ),
     ...duplicates(stockIds, "stocks", "Stock"),
+    ...duplicates(
+      document.laserMaterials.map((material) => material.id),
+      "laserMaterials",
+      "Laser material"
+    ),
     ...dangling(
       document.defaultStockId,
       stockIds,
@@ -201,6 +213,11 @@ export const ProjectDocumentSchema = z
     stocks: z.array(StockSchema).max(PROJECT_LIMITS.stocks),
     defaultToolId: LibraryIdSchema.nullable(),
     defaultStockId: LibraryIdSchema.nullable(),
+    /** The laser material library; a project saved without one has none. */
+    laserMaterials: z
+      .array(LaserMaterialSchema)
+      .max(LASER_MATERIAL_LIMIT)
+      .default(() => []),
     /** Historic observations, keyed by the device that measured them. */
     heightMaps: z
       .record(z.string(), HeightMapSchema)
@@ -232,6 +249,7 @@ export function projectDocument(
     stocks,
     defaultToolId,
     defaultStockId,
+    laserMaterials,
     heightMaps,
     ruleSettings,
   } = state
@@ -245,6 +263,7 @@ export function projectDocument(
     stocks,
     defaultToolId,
     defaultStockId,
+    laserMaterials,
     heightMaps,
     ruleSettings,
     models,

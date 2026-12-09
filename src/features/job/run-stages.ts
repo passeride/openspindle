@@ -1,6 +1,7 @@
 import type { OperationSpan } from "@/domain/compile/compile"
 import type { Operation } from "@/domain/operations/operation"
 import { kitForPlate } from "@/domain/fixtures/catalog"
+import { laserChange } from "@/domain/laser/laser-operation"
 import { reportsProbingMeasurements } from "@/domain/probing/strategies"
 import type {
   ContactsMeasurement,
@@ -65,6 +66,17 @@ function operationStage(
   }
 }
 
+/** An operation Run leaves out: it has no lines in the program and does not run. */
+export const skippedStage = (operation: Operation): OperationStage => ({
+  operation,
+  span: null,
+  status: "skipped",
+  surface: null,
+  grid: null,
+  contacts: null,
+  tools: [],
+})
+
 /** The operation whose lines hold `line`, or hold the next one (a player reports the line before a pause). */
 function operationAt(stages: readonly OperationStage[], line: number): number {
   const holds = (at: number) =>
@@ -75,14 +87,23 @@ function operationAt(stages: readonly OperationStage[], line: number): number {
   return found >= 0 ? found : holds(line + 1)
 }
 
-/** The tool numbers an operation's program changes to. */
-const changesTo = (subject: JobSubject, operation: Operation) =>
-  subject.compiled.sections
+/**
+ * The tool numbers an operation's program changes to: its tool changes, and the laser a laser
+ * operation changes to as it enters its machine's laser mode.
+ */
+export function changesTo(
+  subject: JobSubject,
+  operation: Operation
+): (number | null)[] {
+  const changes = subject.compiled.sections
     .filter(
       (section) =>
         section.kind === "tool-change" && section.operationId === operation.id
     )
     .map((section) => section.tool)
+  const laser = laserChange(operation, kitForPlate(subject.plate).laser)
+  return laser === null ? changes : [laser, ...changes]
+}
 
 /**
  * The operations the machine has reached and what it measured in each. The reported line only

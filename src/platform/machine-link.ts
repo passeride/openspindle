@@ -36,6 +36,8 @@ function machineOver(peer: Peer<MachineContract>): MachineHost {
     run: (request) => peer.call("machine.run", request),
     dismissJob: (expectedJobId) =>
       peer.call("machine.dismissJob", expectedJobId),
+    continueJob: (expectedJobId) =>
+      peer.call("machine.continueJob", expectedJobId),
     readAnchors: (signal) =>
       peer.call("machine.readAnchors", undefined, signal ? { signal } : {}),
     writeAnchors: (request) => peer.call("machine.writeAnchors", request),
@@ -93,6 +95,7 @@ function unreachableMachine(error: string | null): MachineHost {
     prepare: refuse,
     run: refuse,
     dismissJob: refuse,
+    continueJob: refuse,
     readAnchors: refuse,
     writeAnchors: refuse,
     readConfiguration: refuse,

@@ -31,6 +31,7 @@ import {
 } from "./context.ts"
 import type { OperationContext } from "./context.ts"
 import { runInlineProbe } from "./inline-probe.ts"
+import { readHomed } from "./reads.ts"
 
 const STEP_MS = 10_000
 /** Silence in a transfer after which it asks the device again (`TransferProtocol.stalled`). */
@@ -326,35 +327,12 @@ export async function playNextPart(
 
 /** Homed axes (G28.6 and its acknowledgement) plus a fresh status that passes the run rules. */
 async function preflight(context: OperationContext): Promise<Telemetry> {
-  const { session, adapter } = context
-  let homed: boolean | null = null
-  const report = session.request<boolean>(
-    [adapter.job.homedQuery],
-    (event) => {
-      if (event.kind !== "line") return "ignored"
-      const parsed = adapter.job.homed(event.line.text)
-      if (parsed) {
-        homed = parsed.homed
-        return parsed.acknowledged ? { done: parsed.homed } : "consumed"
-      }
-      if (event.line.kind === "ack" && homed !== null) return { done: homed }
-      if (FAILURE_LINES.has(event.line.kind))
-        return {
-          fail: new MachineError(
-            "rejected",
-            `The device rejected the homed-axes check: ${excerpt(event.line.text)}`
-          ),
-        }
-      return "ignored"
-    },
-    {
-      timeoutMs: STEP_MS,
-      timeoutMessage:
-        "Timed out checking the device state and homed axes. No play command was sent.",
-      signal: context.signal,
-    }
+  const homed = await readHomed(
+    context,
+    STEP_MS,
+    "Timed out checking the device state and homed axes. No play command was sent."
   )
-  if (!(await report))
+  if (!homed)
     throw new MachineError("refused", "Home all reported axes before Run.")
   const telemetry = await freshDiagnosticStatus(
     context,

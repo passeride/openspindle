@@ -903,6 +903,24 @@ export class SimulatedZ1 {
         player.pausedAt = null
         this.lines("Playing file resumed")
         return
+      case "progress": {
+        // Player::progress_command: the file playing, paused or waiting too, and how far.
+        if (!player || player.doneAt !== null)
+          return this.lines("Not currently playing")
+        const percent = Math.round(
+          (player.played * 100) / Math.max(player.bytes, 1)
+        )
+        const seconds = Math.floor(
+          (Date.now() - player.startedAt - player.pausedMs) / 1000
+        )
+        const clock = [seconds / 3600, (seconds % 3600) / 60, seconds % 60]
+          .map((part) => String(Math.floor(part)).padStart(2, "0"))
+          .join(":")
+        this.lines(
+          `file: ${player.path}, ${percent} % complete, elapsed time: ${clock}`
+        )
+        return
+      }
       case "abort":
         if (!player) return this.lines("Not currently playing")
         this.abort("Aborted playing or paused file. ")
@@ -1573,9 +1591,11 @@ export class SimulatedZ1 {
           this.offset[index] = this.mpos[index] - value
       }
     if (/^G0*32\b/.test(code)) this.afterDrain(() => this.recordProbe(code))
-    // Axis words move in the modal motion, but not a code's own (G4, G10, G28, G32, G92).
+    // Axis words move in the modal motion, but not a code's own (G4, G10, G28, G32, G92), nor in
+    // a line led by an M code without a G, such as M670 Z… (GcodeDispatch).
     const moves =
       !machineMove &&
+      !(/^M/i.test(code) && !/G/i.test(code)) &&
       this.motionMode !== null &&
       /[XYZ][+-]?[\d.]/.test(code) &&
       !/\bG0*(?:4|10|28|32|92)(?!\d)/.test(code)

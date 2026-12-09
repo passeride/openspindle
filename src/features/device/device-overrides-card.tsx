@@ -7,10 +7,14 @@ import type {
   Telemetry,
 } from "@/machine/contract"
 import { MachinePercentField } from "./machine-percent-field"
-import { numberText } from "./device-format"
+import { numberText, percentText } from "./device-format"
 import { ControlCard } from "./device-control-card"
 
-/** The feed and spindle overrides: their reported percent and sliders to adjust them. */
+/**
+ * The feed and spindle overrides: their reported percent and sliders to adjust them. With the
+ * laser module in, the spindle override (which the laser does not follow) gives way to the
+ * laser's power scale, shown as the machine reports it.
+ */
 export function DeviceOverridesCard({
   telemetry,
   limits,
@@ -26,10 +30,14 @@ export function DeviceOverridesCard({
   execute: (action: MachineCommand) => void
   showTemperatures?: boolean
 }) {
+  const laser = telemetry?.laserInstalled === true
+  const overrides = laser
+    ? (["feedOverride"] as const)
+    : (["feedOverride", "spindleOverride"] as const)
   return (
     <ControlCard title="Overrides" icon={<Gauge size={16} />}>
       <FieldGroup className="grid gap-4 sm:grid-cols-2">
-        {(["feedOverride", "spindleOverride"] as const).map((type) => (
+        {overrides.map((type) => (
           <MachinePercentField
             key={type}
             label={
@@ -43,6 +51,12 @@ export function DeviceOverridesCard({
             onCommit={(percent) => execute({ type, percent })}
           />
         ))}
+        {laser && (
+          <dl className="flex items-center justify-between gap-2 self-end [&_dd]:font-numeric">
+            <dt className="text-muted-foreground">Laser power scale</dt>
+            <dd>{percentText(telemetry.laserPowerScale)}</dd>
+          </dl>
+        )}
       </FieldGroup>
       {showTemperatures && (
         <dl className="grid gap-4 sm:grid-cols-2 [&_dd]:font-numeric">

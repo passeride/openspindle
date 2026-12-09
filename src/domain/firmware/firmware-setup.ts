@@ -4,6 +4,7 @@ import type { Plate } from "@/domain/plate/plate"
 import { fixtureSupportHeight } from "@/domain/fixtures/definitions"
 import { fixtureSolids, standsUnder } from "@/domain/fixtures/solids"
 import { anchorCalibrationIssue } from "@/domain/anchors/calibration"
+import { plateRotaryAxis } from "@/domain/plate/workholding"
 
 /**
  * Where the plate is on its machine, as its firmware's moves are placed, with its program
@@ -12,7 +13,7 @@ import { anchorCalibrationIssue } from "@/domain/anchors/calibration"
 export function firmwareSetup(plate: Plate, kit: FixtureKit): FirmwareSetup {
   const { anchors, deviceId, stock, stockAnchor, workOrigin, fixtures } =
     plate.setup
-  const setup: FirmwareSetup = {
+  let setup: FirmwareSetup = {
     anchors: anchors ?? kit.factoryAnchors(deviceId),
     workOrigin,
     stock: stock
@@ -28,6 +29,8 @@ export function firmwareSetup(plate: Plate, kit: FixtureKit): FirmwareSetup {
     supportZ: fixtureSupportHeight(fixtures, kit.tableTop),
     solids: fixtureSolids(fixtures),
   }
+  const rotary = plateRotaryAxis(fixtures)
+  if (rotary?.along) setup = { ...setup, rotaryAxisZ: rotary.z }
   const { firmware } = kit
   if (!firmware) return setup
   const source =

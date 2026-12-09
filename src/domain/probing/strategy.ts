@@ -7,6 +7,7 @@
  * method for it; which method runs is the machine's to decide, not the user's.
  */
 
+import type { NcWord } from "@/machine/contract"
 import type { PlateMachining } from "../compile/toolpath-bounds"
 import type { Issue } from "../diagnostics"
 import type { GCodeProgram } from "../nc/gcode"
@@ -166,6 +167,16 @@ export type TaskMethod<TTask extends ProbingTask = ProbingTask> = {
 export type ProbingNc = {
   /** Before a probe probes: the spindle stopped, millimetres and absolute distances, its tool change. */
   select: (probe: BoundProbe) => readonly string[]
+  /**
+   * Whether combining leaves out a block `select` writes after its tool change, where the
+   * program says how that change happens: one that makes sure a probe the change may find already
+   * held is measured, which a change that does change tools does itself. Absent where `select`
+   * writes nothing combining may leave out.
+   */
+  readonly measuredByChange?: (
+    words: readonly Pick<NcWord, "letter" | "value">[],
+    change: ToolChange
+  ) => boolean
   /** Switches the probe's pointer on; null for a machine that has none to switch. */
   readonly pointer: { readonly on: readonly string[] } | null
   /** Shows that the probe is about to touch, and that it has; empty where nothing shows it. */
@@ -181,6 +192,21 @@ export type ProbingNc = {
     readonly slowFeed: number
     readonly backOff: number
   }
+}
+
+/** A tool change of a combined program, and what the program did before it. */
+export type ToolChange = {
+  /** The tool it changes to, by its number in the plate's tool table. */
+  readonly tool: number
+  /** The tool the program's previous change selected; null where this is its first. */
+  readonly previous: number | null
+  /** Whether the program started the spindle (M3 or M4) before it. */
+  readonly spindleStarted: boolean
+  /**
+   * Whether the program runs as a Spinnvill job, whose tool reset may clear the held tool before
+   * its first change (docs/device-jobs.md); false for a program exported to run elsewhere.
+   */
+  readonly job: boolean
 }
 
 /**

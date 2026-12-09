@@ -159,6 +159,8 @@ export type SetupPoint = {
   /** The item it belongs to; null for the device's stored anchors. */
   readonly item: SetupItemRef | null
   readonly label: string
+  /** Its own name, without its item's, which `label` leads with. */
+  readonly name: string
   readonly position: Point3
 }
 
@@ -186,6 +188,28 @@ function designMountPoints(
     { id: "back-left", name: "Toolpath back-left", position: at(0, 1) },
     { id: "back-right", name: "Toolpath back-right", position: at(1, 1) },
     { id: "center", name: "Toolpath center", position: at(0.5, 0.5) },
+  ]
+}
+
+/** The middles of a box's top edges, where a top clamp's step goes on stock. */
+function topEdgeMiddles({
+  min,
+  max,
+}: {
+  min: Point3
+  max: Point3
+}): MountPoint[] {
+  const middle: Point3 = [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, max[2]]
+  const at = (axis: 0 | 1, value: number): Point3 => {
+    const point: Point3 = [...middle]
+    point[axis] = value
+    return point
+  }
+  return [
+    { id: "front-edge", name: "Front edge", position: at(1, min[1]) },
+    { id: "back-edge", name: "Back edge", position: at(1, max[1]) },
+    { id: "left-edge", name: "Left edge", position: at(0, min[0]) },
+    { id: "right-edge", name: "Right edge", position: at(0, max[0]) },
   ]
 }
 
@@ -219,14 +243,15 @@ export function ownMountPoints(
     case "stock": {
       const { stock, stockAnchor } = subject
       if (!stock) return []
-      return boxMountPoints({
+      const box = {
         min: stockAnchor,
         max: [
           stockAnchor[0] + stock.width,
           stockAnchor[1] + stock.depth,
           stockAnchor[2] + stock.height,
-        ],
-      })
+        ] as Point3,
+      }
+      return [...boxMountPoints(box), ...topEdgeMiddles(box)]
     }
     case "design":
       return designMountPoints(subject.workOrigin, design)
@@ -246,6 +271,7 @@ export function setupPoints(
       key: `${item.key}/${point.id}`,
       item: item.ref,
       label: `${item.name} · ${point.name}`,
+      name: point.name,
       position: point.position,
     }))
   )
@@ -255,13 +281,16 @@ export function setupPoints(
     kitForSetup({ deviceId: subject.deviceId ?? null, fixtures }).tableTop
   )
   const factory = subject.anchors?.source === "factory"
-  for (const anchor of bedAnchors(subject.anchors ?? undefined))
+  for (const anchor of bedAnchors(subject.anchors ?? undefined)) {
+    const name = anchorDisplayName(anchor, factory)
     points.push({
       key: `anchor/${anchor.id}`,
       item: null,
-      label: anchorDisplayName(anchor, factory),
+      label: name,
+      name,
       position: [anchor.position[0], anchor.position[1], z],
     })
+  }
   return points
 }
 

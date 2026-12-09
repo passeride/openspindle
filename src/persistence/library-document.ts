@@ -5,6 +5,11 @@ import type { Tool } from "@/domain/tools/tool"
 import { restoreTools, upgradeTool } from "@/formats/tool-library/upgrade"
 import { StockSchema, isStock } from "@/domain/stock/stock"
 import type { Stock } from "@/domain/stock/stock"
+import {
+  LASER_MATERIAL_LIMIT,
+  LaserMaterialSchema,
+  readLaserMaterials,
+} from "@/domain/laser/laser-material"
 import type { StoragePort } from "@/platform/host"
 import { Repository } from "./repository"
 import type { Decoded } from "./repository"
@@ -21,6 +26,7 @@ const LibraryDataSchema = z.object({
   stocks: z.array(StockSchema).max(MAX_STOCKS),
   defaultToolId: z.string().nullable(),
   defaultStockId: z.string().nullable(),
+  laserMaterials: z.array(LaserMaterialSchema).max(LASER_MATERIAL_LIMIT),
 })
 
 /**
@@ -47,11 +53,33 @@ function decodeStocks(value: unknown, dropped: string[]): Stock[] {
   return stocks
 }
 
+function decodeLaserMaterials(value: unknown, dropped: string[]) {
+  if (!Array.isArray(value))
+    throw new Error("the laser material list is missing")
+  const read = readLaserMaterials(value)
+  if (read.dropped)
+    dropped.push(
+      `${read.dropped} unreadable laser materials were dropped from the library.`
+    )
+  return read.materials
+}
+
+/**
+ * Version 2 adds the laser material library. A library of version 1 starts with none: the
+ * reference materials a new library starts with are offered (Add reference materials), never
+ * added to the user's saved library unasked.
+ */
+function upgradeLibrary(data: unknown, version: number): unknown {
+  if (version === 1 && record(data)) return { ...data, laserMaterials: [] }
+  return data
+}
+
 function decodeLibrary(data: unknown): Decoded<WorkspaceLibrary> {
   if (!record(data)) throw new Error("it is not a tool and stock library")
   const dropped: string[] = []
   const tools = decodeTools(data.tools, dropped)
   const stocks = decodeStocks(data.stocks, dropped)
+  const laserMaterials = decodeLaserMaterials(data.laserMaterials, dropped)
   return {
     dropped,
     value: {
@@ -63,22 +91,31 @@ function decodeLibrary(data: unknown): Decoded<WorkspaceLibrary> {
       defaultStockId: stocks.some((stock) => stock.id === data.defaultStockId)
         ? (data.defaultStockId as string)
         : (stocks.at(0)?.id ?? null),
+      laserMaterials,
     },
   }
 }
 
-/** The tool and stock libraries, kept between launches (projects are not). */
+/** The tool, stock and laser material libraries, kept between launches (projects are not). */
 export function libraryRepository(storage: StoragePort) {
   return new Repository<WorkspaceLibrary>(storage, {
     key: "library",
-    title: "The tool and stock libraries",
-    version: 1,
+    title: "The tool, stock and laser material libraries",
+    version: 2,
+    upgrade: { oldest: 1, from: upgradeLibrary },
     decode: decodeLibrary,
-    encode: ({ tools, stocks, defaultToolId, defaultStockId }) => ({
+    encode: ({
       tools,
       stocks,
       defaultToolId,
       defaultStockId,
+      laserMaterials,
+    }) => ({
+      tools,
+      stocks,
+      defaultToolId,
+      defaultStockId,
+      laserMaterials,
     }),
     schema: LibraryDataSchema,
   })

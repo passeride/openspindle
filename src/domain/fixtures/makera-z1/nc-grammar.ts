@@ -8,11 +8,16 @@ import { COORDINATE_LIMIT, fail, ok } from "../../primitives"
 import type { Result } from "../../primitives"
 import { PROBE_3D_TOOL, PROBE_TOOL } from "../../tools/tool-table"
 import { ORIGIN_ROUTINE } from "./3d-probe/blocks"
+import { LASER_MODE_OFF, LASER_MODE_ON, LASER_TOOL } from "./laser"
 import {
+  CONFIGURED_MAX_Z,
   FIRMWARE_ROUTINE,
   GRID,
+  PROBE_SETTINGS,
   PROBE_SETUP_CODES,
+  isLocateGrid,
   probeFields,
+  setsProbeSearch,
 } from "./wired-probe/blocks"
 import { CLEARANCE_Z } from "./wired-probe/travel"
 
@@ -52,14 +57,76 @@ export function z1VacuumSwitch(
   return null
 }
 
+/** Vacuum mode (M331): the extend-out port follows the spindle, so M5 switches it off. */
+const VACUUM_MODE_ON = 331
+/** Ends vacuum mode (M332), switching the extend-out port off if the spindle runs. */
+const VACUUM_MODE_OFF = 332
+/** Auto bed cleaning on (M331.2): the bed sweep runs when the program completes. */
+const AUTO_BED_CLEAN_ON = 331.2
+/** The bed-cleaning sweep (M486.1), which switches the extend-out port on, then off. */
+const BED_CLEAN_SWEEP = 486.1
+
+/**
+ * What a block does to the extend-out port while it holds a vacuum bed's suction, as the
+ * firmware handles it (MakeraZ1Firmware b3a2e26): M851 switches it on (configZ1.default:176);
+ * M852 switches it off (177); M331 makes it follow the spindle, so the next M5, and the M5 that
+ * M2, M30 and an abort issue, switch it off (SpindleControl.cpp:125-137, GcodeDispatch.cpp:254-
+ * 265, Player.cpp:578-585); M332 switches it off while the spindle runs (SimpleShell.cpp:265-
+ * 287); the bed sweep, M486.1 or auto bed cleaning (M331.2) once the program completes, switches
+ * it off at its end (ATCHandler.cpp:1391-1451, 3196-3205). Null for a block that does none of
+ * these: M5 and M6 leave the port alone outside vacuum mode, as does a pause.
+ */
+export function z1HoldDownSwitch(
+  words: readonly Pick<NcWord, "letter" | "value">[]
+): { readonly holds: boolean; readonly why: string } | null {
+  for (const word of words) {
+    if (word.letter !== "M") continue
+    switch (word.value) {
+      case EXTEND_OUT_ON:
+        return { holds: true, why: "M851 switches the vacuum port on" }
+      case EXTEND_OUT_OFF:
+        return { holds: false, why: "M852 switches the vacuum port off" }
+      case VACUUM_MODE_ON:
+        return {
+          holds: false,
+          why: "M331 makes the vacuum port follow the spindle, so the next spindle stop switches it off",
+        }
+      case VACUUM_MODE_OFF:
+        return {
+          holds: false,
+          why: "M332 switches the vacuum port off while the spindle runs",
+        }
+      case AUTO_BED_CLEAN_ON:
+        return {
+          holds: false,
+          why: "M331.2 sweeps the bed after the program, switching the vacuum port off",
+        }
+      case BED_CLEAN_SWEEP:
+        return {
+          holds: false,
+          why: "M486.1 sweeps the bed and switches the vacuum port off after it",
+        }
+    }
+  }
+  return null
+}
+
 /** G28, which parks the Z1 rather than homing it. */
 const PARK = 28
 
 const FIELDS = "Probe blocks need explicit, unique supported fields."
 
-/** The probe an operation's probing runs with: the 3D probe finds origins, T0 does the rest. */
-const probeFor = ({ probing }: NcPolicy) =>
-  probing === "origin" ? PROBE_3D_TOOL : PROBE_TOOL
+/**
+ * The probes an operation's probing runs with: the 3D probe finds origins; the rest takes a Z
+ * touch probe in T0 or the 3D probe in T9999, either of which the firmware's Z probe and
+ * auto-leveling run with since 1.1.4 (ATCHandler, 2026-10-08), on the same probe input.
+ */
+const probesFor = ({ probing }: NcPolicy): readonly number[] =>
+  probing === "origin" ? [PROBE_3D_TOOL] : Z_PROBES
+const Z_PROBES: readonly number[] = [PROBE_TOOL, PROBE_3D_TOOL]
+/** Whether a tool number is a probe that touches along Z: T0 or T9999. */
+const probesZ = (tool: number | null) =>
+  tool !== null && Z_PROBES.includes(tool)
 
 /**
  * The 3D probing routines' subcodes as numbers: M480.1 to M480.9, and M480.10, which reads as
@@ -97,14 +164,26 @@ export function readZ1Block(
   const gCodes = words.filter((word) => word.letter === "G")
   const mCodes = words.filter((word) => word.letter === "M")
   if (gCodes.some((word) => word.value === PARK)) return park(words)
+  if (
+    mCodes.some(
+      (word) =>
+        Math.trunc(word.value) === LASER_MODE_ON ||
+        Math.trunc(word.value) === LASER_MODE_OFF
+    )
+  )
+    return laserMode(words, mCodes, state)
   if (gCodes.some((word) => word.value === GRID))
     return probeGrid(words, gCodes, state)
   if (gCodes.some((word) => Math.trunc(word.value) === 38))
     return touchProbe(words, gCodes, state)
   if (gCodes.some((word) => word.value === 10))
-    return workZ(words, gCodes, state)
+    return words.some((word) => word.letter === "A")
+      ? rotaryZero(words, gCodes, state)
+      : workZ(words, gCodes, state)
   if (mCodes.some((word) => word.value === FIRMWARE_ROUTINE))
     return firmwareProbe(words, gCodes, mCodes, state)
+  if (mCodes.some((word) => word.value === PROBE_SETTINGS))
+    return probeSearch(words, state)
   if (mCodes.some((word) => Math.trunc(word.value) === ORIGIN_ROUTINE))
     return originRoutine(words, gCodes, mCodes, state)
   if (mCodes.some((word) => PROBE_SETUP_CODES.includes(word.value)))
@@ -159,6 +238,47 @@ function waitForMoves(
   return ok(clearance === "retracting" ? { clearance: "settled" } : {})
 }
 
+/**
+ * M321 and M322 alone in their blocks, in a laser operation: M321 from milling mode with the
+ * spindle stopped, in G21 G90, changes to the laser module (T8888) and enters laser mode; M322
+ * leaves it with the laser off. Their subcodes (M321.2, M322.2) skip the change and the offset,
+ * which a laser operation relies on, so they are refused.
+ */
+function laserMode(
+  words: readonly NcWord[],
+  mCodes: readonly NcWord[],
+  { policy, laserMode: on, spindleRunning, metric, absolute }: NcUnitState
+): Reading {
+  const codes = words.filter((word) => word.letter !== "N")
+  if (!policy.laser)
+    return fail(
+      `Laser mode (M${LASER_MODE_ON}, M${LASER_MODE_OFF}) is supported only in laser operations.`
+    )
+  if (codes.length !== 1 || mCodes.length !== 1)
+    return fail(
+      `M${LASER_MODE_ON} and M${LASER_MODE_OFF} are supported only alone in their blocks.`
+    )
+  const { value } = mCodes[0]
+  if (value === LASER_MODE_ON) {
+    if (on || spindleRunning || !metric || !absolute)
+      return fail(
+        `M${LASER_MODE_ON} enters laser mode only from milling mode, with the spindle stopped, in G21 G90.`
+      )
+    // Later coordinates must select their motion again, as after any tool change.
+    return ok({ laserMode: true, tool: LASER_TOOL, motion: null })
+  }
+  if (value === LASER_MODE_OFF) {
+    if (!on || spindleRunning)
+      return fail(
+        `M${LASER_MODE_OFF} leaves laser mode only after M5 has switched the laser off.`
+      )
+    return ok({ laserMode: false })
+  }
+  return fail(
+    `Only M${LASER_MODE_ON} and M${LASER_MODE_OFF} enter and leave laser mode in a laser operation.`
+  )
+}
+
 /** G28 parks only alone in its block, after the program's last move. */
 function park(words: readonly NcWord[]): Reading {
   if (!isZ1Park(words))
@@ -168,7 +288,33 @@ function park(words: readonly NcWord[]): Reading {
   return ok({ park: true })
 }
 
-/** A rectangular G32 grid, relative to where the probe is (R1). */
+/**
+ * M670 with Z alone, in a height-map operation: how far the grid's probing searches down (twice
+ * Z), from more than nothing up to the configured `zprobe.max_z`. Its other settings (feeds,
+ * probe height, the probe guard) stay as the machine is configured.
+ */
+function probeSearch(
+  words: readonly NcWord[],
+  { policy }: NcUnitState
+): Reading {
+  const z = words.find((word) => word.letter === "Z")?.value
+  if (
+    policy.probing !== "grid" ||
+    !setsProbeSearch(words) ||
+    z === undefined ||
+    z <= 0 ||
+    z > CONFIGURED_MAX_Z
+  )
+    return fail(
+      `M${PROBE_SETTINGS} is supported only in a height-map operation, alone with a Z from more than 0 to ${CONFIGURED_MAX_Z} mm.`
+    )
+  return ok({})
+}
+
+/**
+ * A rectangular G32 grid, relative to where the probe is (R1). The grid that finds the stock
+ * before it (`isLocateGrid`) probes no height map of its own, so it counts as none.
+ */
 function probeGrid(
   words: readonly NcWord[],
   gCodes: readonly NcWord[],
@@ -176,14 +322,15 @@ function probeGrid(
 ): Reading {
   if (
     policy.probing !== "grid" ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     spindleRunning ||
     !metric ||
     !absolute
   )
     return fail(
-      "Rectangular probing requires a height-map operation, active T0, a stopped spindle and G21 G90."
+      "Rectangular probing requires a height-map operation, active T0 or T9999, a stopped spindle and G21 G90."
     )
+  if (gCodes.length === 1 && grids === 0 && isLocateGrid(words)) return ok({})
   if (gCodes.length !== 1 || grids >= 1)
     return fail(
       "A height-map operation must contain one explicit rectangular G32 grid."
@@ -243,13 +390,13 @@ function touchProbe(
 ): Reading {
   if (
     policy.probing !== "touch-off" ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     spindleRunning ||
     !metric ||
     absolute
   )
     return fail(
-      "Touch probing requires a touch-off operation, active T0, a stopped spindle and G21 G91."
+      "Touch probing requires a touch-off operation, active T0 or T9999, a stopped spindle and G21 G91."
     )
   const values = probeFields(words, ["N", "G", "Z", "F"])
   if (!values) return fail(FIELDS)
@@ -273,8 +420,9 @@ function touchProbe(
 
 /**
  * The firmware's own probing (ATCHandler M495): the rectangular grid with X Y A B I J H, or the
- * Z probe with X Y O F, which sets work Z at the contact and leaves G91. Without F its Z probe is
- * the fourth-axis one and without H it does not level, so neither is accepted.
+ * Z probe with X Y O F, which sets work Z at the contact and leaves G91, or without F the 4th
+ * axis's, which touches the chuck and sets work Z on its rotation axis. Without H the grid does not
+ * level, so it is not accepted.
  */
 function firmwareProbe(
   words: readonly NcWord[],
@@ -285,7 +433,7 @@ function firmwareProbe(
   const grid = policy.probing === "grid"
   if (
     (!grid && policy.probing !== "touch-off") ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     spindleRunning ||
     !metric ||
     !absolute ||
@@ -293,13 +441,13 @@ function firmwareProbe(
     mCodes.length !== 1
   )
     return fail(
-      "The firmware's probing (M495) requires a height-map or touch-off operation, active T0, a stopped spindle and G21 G90."
+      "The firmware's probing (M495) requires a height-map or touch-off operation, active T0 or T9999, a stopped spindle and G21 G90."
     )
   const values = probeFields(
     words,
     grid
       ? ["N", "M", "X", "Y", "A", "B", "I", "J", "H"]
-      : ["N", "M", "X", "Y", "O", "F"]
+      : ["N", "M", "X", "Y", "O", "F", "P"]
   )
   if (!values) return fail(FIELDS)
   const x = values.get("X")
@@ -310,8 +458,14 @@ function firmwareProbe(
     )
   // Later coordinates must select their motion again rather than continue the firmware's.
   if (!grid) {
-    if (!bounded(x, y, values.get("O"), values.get("F")))
-      return fail("M495 probes Z at bounded X Y with its O and F offsets.")
+    const rotary = !values.has("F")
+    // P (over X and Y afterwards) only where the 4th axis's probe goes to the clearance instead.
+    if (values.has("P") && !rotary)
+      return fail("M495 goes over X Y afterwards (P) only on the 4th axis.")
+    if (!bounded(x, y, values.get("O"), rotary ? 0 : values.get("F")))
+      return fail(
+        "M495 probes Z at bounded X Y with its O and F offsets, or on the 4th axis with O alone."
+      )
     return ok({ touch: true, absolute: false, motion: null })
   }
   const width = values.get("A")
@@ -383,13 +537,13 @@ function workZ(
 ): Reading {
   if (
     policy.probing !== "touch-off" ||
-    activeTool !== PROBE_TOOL ||
+    !probesZ(activeTool) ||
     !touches ||
     !metric ||
     !absolute
   )
     return fail(
-      "Setting work Z requires a touch-off operation that has touched the surface with active T0, and G21 G90."
+      "Setting work Z requires a touch-off operation that has touched the surface with active T0 or T9999, and G21 G90."
     )
   const values = probeFields(words, ["N", "G", "L", "P", "Z"])
   if (!values) return fail(FIELDS)
@@ -405,6 +559,31 @@ function workZ(
   return ok({})
 }
 
+/**
+ * The rotary axis's zero in the work coordinates (G10 L2 P0 A0): where homing put it, after the
+ * 4th axis's Z probe in a touch-off operation.
+ */
+function rotaryZero(
+  words: readonly NcWord[],
+  gCodes: readonly NcWord[],
+  { policy, touches }: NcUnitState
+): Reading {
+  const values = probeFields(words, ["N", "G", "L", "P", "A"])
+  if (
+    policy.probing !== "touch-off" ||
+    !touches ||
+    !values ||
+    gCodes.length !== 1 ||
+    values.get("L") !== 2 ||
+    values.get("P") !== 0 ||
+    values.get("A") !== 0
+  )
+    return fail(
+      "The rotary axis's zero is set only as G10 L2 P0 A0, after the 4th axis's Z probe in a touch-off operation."
+    )
+  return ok({})
+}
+
 /** The probe's indicator (M494), and clearing height compensation (M370) before anchored travel. */
 function probeSetup(
   words: readonly NcWord[],
@@ -413,7 +592,7 @@ function probeSetup(
 ): Reading {
   if (
     policy.probing === "none" ||
-    activeTool !== probeFor(policy) ||
+    !probesFor(policy).includes(activeTool ?? NaN) ||
     mCodes.length !== 1
   )
     return fail(
@@ -481,7 +660,7 @@ function probeTravel(
   const traced = policy.probing === "outline" && gCodes[1]?.value === 1
   if (
     policy.probing === "none" ||
-    activeTool !== probeFor(policy) ||
+    !probesFor(policy).includes(activeTool ?? NaN) ||
     !metric ||
     !absolute ||
     gCodes.length !== 2 ||

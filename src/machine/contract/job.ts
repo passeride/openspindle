@@ -323,6 +323,16 @@ export const JobStateSchema = z.object({
   /** Bed cleaning after the program, as observed before play. */
   bedClean: z.boolean().nullable(),
   error: z.string().nullable(),
+  /**
+   * What the job's record should keep beyond its phase: how a lost connection was followed up
+   * and what the machine reported meanwhile that was not received.
+   */
+  notes: z.array(z.string()).max(20).default([]),
+  /**
+   * After a lost connection ended the job unverified with parts left to play: the part Continue
+   * plays next, an index into the program's parts. Null otherwise.
+   */
+  continueWith: z.int().nonnegative().nullable().default(null),
   startedAt: z.number(),
   endedAt: z.number().nullable(),
 })

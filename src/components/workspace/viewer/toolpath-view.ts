@@ -63,6 +63,9 @@ function bufferView(attribute: THREE.BufferAttribute, bounds: THREE.Sphere) {
 /** The active plate's paths draw at full strength, the others' fainter. */
 const cutOpacity = (active: boolean) => (active ? 1 : 0.65)
 
+/** The opacity of the paths not selected while a selection is drawn out from them. */
+const DIMMED_OPACITY = 0.2
+
 /** The share of a made move's opacity a move still to come is drawn with, while a frame shows. */
 const COMING_OPACITY = 0.3
 
@@ -506,11 +509,13 @@ export class ToolpathView {
 
   /**
    * The active plate draws at full strength. A selection changes nothing of the rest of the
-   * path: the selected moves stand out by themselves (`SelectedLines`).
+   * path, as the selected moves stand out by themselves (`SelectedLines`), unless it is
+   * `dimmed`: then the rest is drawn faint.
    */
-  emphasize(active: boolean) {
-    this.materials.cut.opacity = cutOpacity(active)
-    this.materials.probe.opacity = cutOpacity(active)
+  emphasize(active: boolean, dimmed = false) {
+    const opacity = dimmed ? DIMMED_OPACITY : cutOpacity(active)
+    this.materials.cut.opacity = opacity
+    this.materials.probe.opacity = opacity
     this.materials.rapid.opacity = 0.55
     for (const motion of MOTIONS)
       this.coming[motion].opacity =

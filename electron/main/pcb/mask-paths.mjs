@@ -1,12 +1,14 @@
 /*
- * Mask clearing paths with even scraping. pcb2gcode, given a single pass, goes once round each
- * mask opening, a tool radius inside its edge; its own passes inward are spaced from that edge
- * with the remainder left in the middle, so the middle of a pad is scraped most and its edge,
- * grazed only by the outermost pass, least. Here each opening's rings run from that outermost
- * loop to an innermost one half a stepover from its middle, the same in every opening, evenly
- * spaced between; the outermost goes round `edgePasses` times. The tool never plunges where it
- * cuts: it comes down to the surface, leads in along the ring on a vertical arc, and after
- * going round leads out over the same stretch, so that stretch is cut as deep as the rest.
+ * Mask clearing paths with even scraping. pcb2gcode, given the mask layer inverted with a
+ * hairline tool, goes round the inside of each mask opening; each opening is shrunk by the pad
+ * inset, so the mask keeps covering the copper's edge, and by the tool's radius, to the loop
+ * the tool's centre follows round its edge. An opening the tool does not fit in after that is
+ * left covered (`skipped`). Inside it, each opening's rings run from that outermost loop to an
+ * innermost one half a stepover from its middle, the same in every opening, evenly spaced
+ * between, so the middle of a pad is scraped no more than its edge; the outermost goes round
+ * `edgePasses` times. The tool never plunges where it cuts: it comes down to the surface, leads
+ * in along the ring on a vertical arc, and after going round leads out over the same stretch,
+ * so that stretch is cut as deep as the rest.
  */
 import {
   EndType,
@@ -99,11 +101,23 @@ export function readLoops(program) {
   }
 }
 
+/** Whether a program feeds below Z0 anywhere, whatever form its moves take. */
+export function cutsBelowSurface(program) {
+  let z = Infinity
+  for (const line of program.split("\n")) {
+    const code = line.replace(/\(.*?\)/g, "")
+    const match = /Z(-?[\d.]+)/.exec(code)
+    if (match) z = Number(match[1])
+    if (/^G0?1\b/.test(code) && z < 0) return true
+  }
+  return false
+}
+
 /**
  * The openings the loops bound, each its outer path and the holes in it, in the order their
  * first loops come; `sign` is the direction pcb2gcode went round them (that of `areaD`).
  */
-function openingsOf(loops) {
+export function openingsOf(loops) {
   // The four-argument form keeps `PRECISION`; the two-argument one rounds to 0.01 mm.
   const united = unionD(loops, [], FillRule.EvenOdd, PRECISION)
   const outers = united.filter((path) => areaD(path) > 0)
@@ -129,7 +143,7 @@ function openingsOf(loops) {
   return openings.sort((a, b) => a.first - b.first)
 }
 
-const shrink = (paths, delta) =>
+export const shrink = (paths, delta) =>
   delta === 0
     ? paths
     : inflatePathsD(
@@ -143,7 +157,7 @@ const shrink = (paths, delta) =>
       )
 
 /** How far an opening's tool area reaches inward: the largest shrink that leaves any of it. */
-function depthOf(paths) {
+export function depthOf(paths) {
   // Nothing is left once the shrink passes half the opening's width or height.
   const xs = paths[0].map((point) => point.x)
   const ys = paths[0].map((point) => point.y)
@@ -324,29 +338,50 @@ function fittedMoves(points, feedFor) {
   return lines
 }
 
+/** The tool pcb2gcode traces the openings with, mm: its loops are half of it inside their edges. */
+export const MASK_TRACE = 0.02
+
+/** An opening's middle, as its bounding box has it, to the hundredth of a millimetre. */
+function middleOf(path) {
+  const xs = path.map((point) => point.x)
+  const ys = path.map((point) => point.y)
+  const at = (values) =>
+    Number(((Math.min(...values) + Math.max(...values)) / 2).toFixed(2))
+  return { x: at(xs), y: at(ys) }
+}
+
 /**
- * pcb2gcode's single-pass mask program with each opening cleared by even rings (`ringsOf`),
- * each led in and out (`ledLaps`) and gone round `maskPasses` times as often as `ringsOf`
- * says (the opening cleared that many times): its setup and end stay as they are. Each opening is one
- * run of moves, so it stays one part of the toolpath; between its rings the tool lifts `LIFT`
- * (at most the travel clearance) and comes down to the surface at the next one's start, where
- * the last ring's lead-out ended. `parameters` are the converter's validated values.
+ * pcb2gcode's hairline mask program (`MASK_TRACE`) with each opening, shrunk by the pad inset
+ * and the tool's radius, cleared by even rings (`ringsOf`), each led in and out (`ledLaps`)
+ * and gone round `maskPasses` times as often as `ringsOf` says (the opening cleared that many
+ * times): its setup and end stay as they are, but for the tool change's message, which names
+ * the tool's diameter. Each opening is one run of moves, so it stays one part of the toolpath;
+ * between its rings the tool lifts `LIFT` (at most the travel clearance) and comes down to the
+ * surface at the next one's start, where the last ring's lead-out ended. `parameters` are the
+ * converter's validated values. Returns the program, null when no opening fits the tool, and
+ * the middles of the openings left covered, as the program's coordinates have them.
  */
 export function maskProgram(program, parameters) {
   const read = readLoops(program)
-  if (!read || !read.loops.length) return program
+  if (!read || !read.loops.length) return { program: null, skipped: [] }
   const step = (parameters.maskDiameter * parameters.maskStepover) / 100
   const lift = Math.min(LIFT, parameters.zsafe)
   const plunge = `G01 F${number(parameters.maskVertfeed)}`
   const body = []
+  const inward = Math.max(
+    0,
+    parameters.maskInset + parameters.maskDiameter / 2 - MASK_TRACE / 2
+  )
+  const skipped = []
   let at = read.loops[0][0]
   for (const opening of openingsOf(read.loops)) {
+    const edge = shrink([opening.outer, ...opening.holes], inward)
+    if (!edge.length) {
+      skipped.push(middleOf(opening.outer))
+      continue
+    }
     let first = true
-    for (const ring of ringsOf(
-      [opening.outer, ...opening.holes],
-      step,
-      parameters.maskEdgePasses
-    )) {
+    for (const ring of ringsOf(edge, step, parameters.maskEdgePasses)) {
       const paths = [...ring.paths]
       while (paths.length) {
         // Nearest first; holes go round opposite their opening, as pcb2gcode cuts them.
@@ -405,5 +440,17 @@ export function maskProgram(program, parameters) {
     }
     body.push(`G00 Z${number(parameters.zsafe)} ( retract )`, "")
   }
-  return [...read.header, ...body, ...read.footer].join("\n")
+  // The tool change names the tool, not the hairline pcb2gcode traced the openings with.
+  const header = read.header.map((line) =>
+    line.replace(
+      /mill diameter [\d.]+mm/,
+      `mill diameter ${parameters.maskDiameter.toFixed(5)}mm`
+    )
+  )
+  return {
+    program: body.length
+      ? [...header, ...body, ...read.footer].join("\n")
+      : null,
+    skipped,
+  }
 }

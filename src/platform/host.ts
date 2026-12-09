@@ -90,6 +90,8 @@ export interface MachineHost {
   prepare: (source: string) => Promise<PrepareResult>
   run: (request: RunRequest) => Promise<MachineSnapshot>
   dismissJob: (expectedJobId?: string) => Promise<MachineSnapshot>
+  /** Plays the next part of a job a lost connection ended unverified with parts left. */
+  continueJob: (expectedJobId?: string) => Promise<MachineSnapshot>
   readAnchors: (signal?: AbortSignal) => Promise<AnchorConfiguration>
   /** Stores the anchors in the machine's configuration; what it reads back afterwards. */
   writeAnchors: (request: WriteAnchorsRequest) => Promise<WriteAnchorsResult>

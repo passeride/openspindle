@@ -1,6 +1,6 @@
 # Spinnvill plate definition
 
-An NC file exported from Spinnvill (Prepare › operation › View source › Export NC with setup) begins with semicolon comments that carry the plate, followed by the program body exactly as Run sends it before the machine dialect:
+An NC file exported from Spinnvill (Prepare › operation › View source › Export NC with setup) begins with semicolon comments that carry the plate, followed by the program body as Run sends it before the machine dialect, except that it keeps what only Run's tool reset makes redundant, such as the Z1's `M491` after a first change to a probe ([probing](probing.md#measuring-the-probe-and-checking-it-is-alive)):
 
 ```text
 ;@SPINNVILL|BEGIN|v=10|encoding=base64-json|bytes=<UTF-8 byte count>|checksum=<8 lowercase hex digits>

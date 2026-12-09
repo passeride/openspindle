@@ -1,4 +1,5 @@
 import { DEFAULT_VIEWER_LAYERS } from "@/components/workspace/viewer/viewer-input"
+import type { ViewerGhost } from "@/components/workspace/viewer/viewer-input"
 import { ViewerLayersMenu } from "./viewer-layers-menu"
 import type { FrameSource } from "@/app/job/frame"
 import { useMemo } from "react"
@@ -32,10 +33,13 @@ const visibility = createAtom(defaultVisibility())
 export function JobViewer({
   shown,
   frames,
+  ghost = null,
 }: {
   shown: JobSubject | null
   /** The frames of the shown plate's plan the view follows every frame on its own. */
   frames: FrameSource
+  /** What the shown program leaves out, drawn faint, such as what a resume skips. */
+  ghost?: ViewerGhost | null
 }) {
   const originalPlates = useWorkspaceViewerPlates(shown)
   const workspacePlates = useWorkspace((state) => state.plates)
@@ -70,6 +74,10 @@ export function JobViewer({
       }),
     [originalPlates, shown, editingPlate]
   )
+  const ghosts = useMemo(
+    () => (shown && ghost ? { [shown.plate.id]: [ghost] } : undefined),
+    [shown, ghost]
+  )
   const removal = useMaterialRemoval(
     shown,
     frames,
@@ -95,6 +103,7 @@ export function JobViewer({
         frames={frames}
         layers={layers}
         hiddenLineRanges={hiddenLineRanges}
+        ghosts={ghosts}
         showRapids={layers.rapids}
         showStock={layers.stock}
         orbit={camera.orbit}

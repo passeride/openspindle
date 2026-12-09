@@ -1,3 +1,4 @@
+import { plateRotaryAxis } from "./workholding"
 import { isAnchorConfiguration } from "@/machine/contract"
 import type { RuleFixes } from "@/machine/contract"
 import {
@@ -34,13 +35,17 @@ export const touchesOffWorkZ = (
 
 /**
  * A plate that touches off machines from work Z0 on the stock top, which the touch sets: its
- * work origin's Z stays there, whatever moved the stock or the origin. Plates without stock,
+ * work origin's Z stays there, whatever moved the stock or the origin. On a 4th axis, the touch
+ * sets Z0 on its rotation axis instead, and the origin's Z stays there. Plates without stock,
  * or without a touch-off, keep theirs; an unchanged plate keeps its identity.
  */
 export function withTouchedWorkOrigin(plate: Plate): Plate {
   const { stock, stockAnchor, workOrigin } = plate.setup
   if (!stock || !touchesOffWorkZ(plate)) return plate
-  const top = toNanometre(stockAnchor[2] + stock.height)
+  const rotary = plateRotaryAxis(plate.setup.fixtures)
+  const top = toNanometre(
+    rotary?.along ? rotary.z : stockAnchor[2] + stock.height
+  )
   if (Math.abs(workOrigin[2] - top) < 1e-6) return plate
   return {
     ...plate,

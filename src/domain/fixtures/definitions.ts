@@ -22,6 +22,7 @@ export const FixtureKindSchema = z.enum([
   "vise",
   "vacuum-bed",
   "wasteboard",
+  "parallel",
   "rotary",
   "other",
 ])
@@ -122,6 +123,11 @@ export const FixtureInstanceSchema = z.object({
   relativeTo: EntityIdSchema.nullable().optional(),
   /** A locked fixture keeps its position and rotation until it is unlocked (`isLocked`). */
   locked: z.boolean().optional(),
+  /**
+   * Whether a fixture that closes on the stock, such as a vise's movable jaw, follows it. Absent:
+   * it does; moving it by hand turns it off (plate/closing-fixtures.ts).
+   */
+  followsStock: z.boolean().optional(),
 })
 export type FixtureInstance = z.infer<typeof FixtureInstanceSchema>
 
@@ -444,6 +450,10 @@ export const isBedKind = (kind: FixtureKind) =>
 export const isLocked = (instance: FixtureInstance) =>
   instance.locked === true && !isBedKind(instance.definition.kind)
 
+/** Wasteboards and parallels hold up stock that stands on them, as beds do wherever it lies. */
+export const holdsUp = (kind: FixtureKind) =>
+  kind === "wasteboard" || kind === "parallel"
+
 /** Beds and wasteboards are drawn matte, the rest metallic. */
 export const isMatteKind = (kind: FixtureKind) =>
   kind === "bed" || kind === "wasteboard"
@@ -485,7 +495,8 @@ export function fixtureSupportHeight(
 
 /**
  * The height stock rests on where it lies (from `corner`, its front-left X and Y, over its
- * footprint): the top of the plate's bed, or of the highest wasteboard under it, else `floor`,
+ * footprint): the top of the plate's bed, or of the highest wasteboard or parallel under it,
+ * else `floor`,
  * the machine's own bed top (`FixtureKit.tableTop`). A bed covers the table, so it carries the
  * stock wherever it is.
  */
@@ -501,7 +512,7 @@ export function stockSupportHeight(
   return fixtures.reduce((height, instance) => {
     const { kind } = instance.definition
     const bed = isBedKind(kind)
-    const box = bed || kind === "wasteboard" ? fixtureBounds(instance) : null
+    const box = bed || holdsUp(kind) ? fixtureBounds(instance) : null
     if (!box) return height
     const under =
       bed ||

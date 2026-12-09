@@ -18,6 +18,7 @@ import { useFusionSync } from "@/platform/fusion"
 import { FixtureDefinitionDialog } from "@/features/device/fixture-definition-dialog"
 import { HeightMapDialog } from "@/features/device/height-map-dialog"
 import { SetOriginDialog } from "@/features/device/set-origin-dialog"
+import { GoToDialog } from "@/features/device/go-to-dialog"
 import { GCodeGlossaryDialog } from "@/features/glossary/gcode-glossary-dialog"
 import { ModelsDialog } from "@/features/models/models-dialog"
 import { AddOperationDialog } from "@/features/prepare/add-operation/add-operation-dialog"
@@ -33,6 +34,7 @@ import { StockDialog } from "@/features/prepare/stock/stock-dialog"
 import { AddFixtureDialog } from "@/features/prepare/fixtures/add-fixture-dialog"
 import { SettingsDialog } from "@/features/settings/settings-dialog"
 import { WorkspaceToolLibrary } from "@/features/tool-library"
+import { LaserMaterialsDialog } from "@/features/laser-materials/laser-materials-dialog"
 import { WorkspaceSettingsDialog } from "@/features/workspace-settings/workspace-settings-dialog"
 import { AppDialog, GuidePanelContext } from "./app-dialog"
 import {
@@ -119,10 +121,20 @@ function OpenDialog({ dialog }: { dialog: WorkspaceDialog }) {
       return <HeightMapDialog onClose={closeDialog} />
     case "set-origin":
       return <SetOriginDialog onClose={closeDialog} />
+    case "go-to":
+      return <GoToDialog onClose={closeDialog} />
     case "stock":
       return <StockDialog plateId={dialog.plateId} onClose={closeDialog} />
     case "add-fixture":
       return <AddFixtureDialog plateId={dialog.plateId} onClose={closeDialog} />
+    case "laser-materials": {
+      const { back } = dialog
+      return (
+        <LaserMaterialsDialog
+          onClose={() => (back ? openDialog(back) : closeDialog())}
+        />
+      )
+    }
     case "tools":
       return (
         <WorkspaceToolLibrary

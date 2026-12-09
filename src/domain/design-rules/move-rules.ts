@@ -40,7 +40,8 @@ const maxPlungeRate: StageRule<"move"> = {
   severity: "warning",
   configurable: true,
   limit: { unit: "mm/min", min: 1, max: 100_000, default: 300 },
-  test: ({ cutting, plungeRate }, limit) => !cutting || plungeRate <= limit,
+  test: ({ cutting, plungeRate }, limit) =>
+    !cutting || plungeRate <= limit + EPSILON,
   locate: ({ segment }) => [segment.line],
   measure: ({ plungeRate }) => plungeRate,
   explain: ({ worst, limit }) => ({
@@ -58,7 +59,11 @@ const maxCutDepth: StageRule<"move"> = {
   severity: "warning",
   configurable: true,
   limit: { unit: "mm", min: 0, max: 1_000, default: 3 },
-  test: ({ cutting, depth }, limit) => !cutting || depth <= limit + EPSILON,
+  // A cut meant to go through the stock into the spoilboard may reach as deep as it means to.
+  test: ({ cutting, depth, under, allowance }, limit) =>
+    !cutting ||
+    depth <= limit + EPSILON ||
+    (allowance > 0 && under !== null && under <= allowance + EPSILON),
   locate: ({ segment }) => [segment.line],
   measure: ({ depth }) => depth,
   explain: ({ worst, limit }) => ({
@@ -78,8 +83,8 @@ export const maxDepthUnderStock: StageRule<"move"> = {
   severity: "warning",
   configurable: true,
   limit: { unit: "mm", min: 0, max: 1_000, default: 0.3 },
-  test: ({ cutting, under }, limit) =>
-    !cutting || under === null || under <= limit + EPSILON,
+  test: ({ cutting, under, allowance }, limit) =>
+    !cutting || under === null || under <= limit + allowance + EPSILON,
   locate: ({ segment }) => [segment.line],
   measure: ({ under }) => under ?? 0,
   explain: ({ worst, limit }) => ({
@@ -126,6 +131,28 @@ const rapidIntoStock: StageRule<"move"> = {
 }
 
 /**
+ * The cutting moves stay where the plate's machine reaches: its kit's work area, placed from the
+ * plate's work origin. The design rule check tests it on the whole program (`checkDesignRules`),
+ * as the rule needs the plate's setup, which a single move does not carry.
+ */
+export const cutsInWorkArea: StageRule<"move"> = {
+  id: "work-area",
+  stage: "move",
+  label: "Cuts within the work area",
+  description:
+    "A cutting move must stay within the machine's work area, placed from the plate's work origin; beyond it the machine stops at its travel limits mid-cut.",
+  severity: "error",
+  configurable: true,
+  test: () => true,
+  locate: () => [],
+  explain: () => ({
+    problem: "cuts outside the machine's work area",
+    advice:
+      "Move the work origin or the toolpath so the cuts stay within the work area.",
+  }),
+}
+
+/**
  * The rules a plate's moves keep where they reach into the stock: the project's limits on feed,
  * plunge and depth, a turning spindle, and no rapid move into it.
  */
@@ -136,4 +163,5 @@ export const MOVE_RULES: readonly StageRule<"move">[] = [
   maxDepthUnderStock,
   spindleStoppedWhileCutting,
   rapidIntoStock,
+  cutsInWorkArea,
 ]

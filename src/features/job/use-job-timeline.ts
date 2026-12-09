@@ -162,6 +162,19 @@ function settleEta(
   return { seconds: counted + (seconds - counted) * weight, at: now }
 }
 
+/**
+ * The time left on show: until the finish time on show while there is one, so the two always
+ * agree; else, while the machine waits or its telemetry is stale, the settled estimate.
+ */
+function secondsLeft(
+  settled: SettledEta,
+  finish: FinishTime | null,
+  now: number
+): number {
+  if (!finish) return settled.seconds
+  return Math.max(0, (finish.shown - now) / 1000)
+}
+
 /** Where a followed job is in its plan by the tracker's estimate, with the line it reported. */
 function followedFrame(
   index: PlanIndex,
@@ -388,7 +401,7 @@ export function useJobTimeline(
             eta && settled
               ? {
                   ...eta,
-                  seconds: Math.round(settled.seconds),
+                  seconds: Math.round(secondsLeft(settled, finish, now)),
                   finishAt: finish?.shown ?? null,
                 }
               : null,

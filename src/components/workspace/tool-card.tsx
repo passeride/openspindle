@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/item"
 import { useToolThumbnail } from "@/app/tools/tool-picture-cache"
 import type { ToolPictureSource } from "@/app/tools/tool-picture-cache"
-import { isProbe } from "@/domain/tools/tool"
+import { isLaser, isProbe } from "@/domain/tools/tool"
 import { formatToolNumber } from "@/domain/tools/format"
 import type { Tool } from "@/domain/tools/tool"
 import { ToolImage } from "./tool-image"
@@ -23,6 +23,7 @@ type CardTool = ToolImageSubject &
   ToolPictureSource &
   Pick<Tool, "id" | "kind" | "name" | "diameter" | "flutes"> & {
     readonly picture?: string | null
+    readonly laser?: Tool["laser"]
   }
 
 export type ToolCardProps = {
@@ -34,7 +35,7 @@ export type ToolCardProps = {
   emptyLabel?: string
   className?: string
   slotLabel?: string
-  /** What the card says under the name; by default the tool's size, or that it is a probe. */
+  /** What the card says under the name; by default the tool's size, or that it is a probe or a laser. */
   details?: string
   selected?: boolean
   "aria-label"?: string
@@ -75,6 +76,15 @@ export function ToolCard({
   let details = "Open the tool library"
   if (shownDetails !== undefined) details = shownDetails
   else if (tool && isProbe(tool)) details = "Touch probe"
+  else if (tool && isLaser(tool))
+    details = [
+      "Laser",
+      tool.laser?.power != null && `${formatToolNumber(tool.laser.power)} W`,
+      tool.laser?.wavelength != null &&
+        `${formatToolNumber(tool.laser.wavelength)} nm`,
+    ]
+      .filter(Boolean)
+      .join(" · ")
   else if (tool)
     details = `Ø ${formatToolNumber(tool.diameter, "millimeters")} mm · ${formatToolNumber(tool.flutes)} flutes`
 

@@ -10,7 +10,7 @@ import {
   touchesGridStarts,
 } from "../../placement"
 import type { ProbeStart } from "../../placement"
-import { editOperation } from "../../../rules/diagnostics"
+import { centerTouchOff, editOperation } from "../../../rules/diagnostics"
 import { methodSpecs } from "../../strategies"
 
 /**
@@ -120,7 +120,7 @@ const pointOutsideStock: StageRule<"operation"> = {
       ...(touch && { places: [{ kind: "point", at: touch.at } as const] }),
     }
   },
-  fixes: editOperation,
+  fixes: centerTouchOff,
 }
 
 const zHeightBeforeAutoLevel: StageRule<"operation"> = {

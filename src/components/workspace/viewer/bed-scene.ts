@@ -73,6 +73,8 @@ export type ViewerPresentation = {
   removal?: { readonly plateId: string; readonly grid: RemovalGrid } | null
   selectedPlateId: string | null
   selectedLineRanges?: readonly LineRange[]
+  /** The selected plate's paths not selected drawn faint, so the selected ones stand out. */
+  dimUnselected?: boolean
   /** Program lines each plate leaves out of the view, by plate id. */
   hiddenLineRanges?: Readonly<Record<string, readonly LineRange[]>>
   /** Fixtures each plate leaves out of the view (their ids), by plate id. */
@@ -586,6 +588,21 @@ export class BedScene {
     this.stage.invalidate()
   }
 
+  /**
+   * Looks at a box on a plate's bed (its bed coordinates) from where the view looks now, fitting
+   * it at zoom 1; the machine's camera, which does not move, stays.
+   */
+  frameBounds(plateId: string, bounds: ViewerBounds) {
+    const offset = this.offsetOf(plateId)
+    if (offset === null || this.machineCamera) return
+    this.camera.zoom = 1
+    this.center({
+      min: [bounds.min[0] + offset, bounds.min[1], bounds.min[2]],
+      max: [bounds.max[0] + offset, bounds.max[1], bounds.max[2]],
+    })
+    this.events.zoomChange(1)
+  }
+
   captureFrame() {
     return this.stage.capture()
   }
@@ -686,6 +703,7 @@ export class BedScene {
       showStock,
       ranges: selectedLineRanges ?? NO_RANGES,
       hidden,
+      dimmed: this.presentation.dimUnselected === true,
       frame: this.playback,
       ...marked,
     }
@@ -834,7 +852,7 @@ export class BedScene {
         : "hidden"
   }
 
-  private fit() {
+  private fit(bounds: ViewerBounds = this.previewBounds ?? this.layout.bounds) {
     const right = new THREE.Vector3(1, 0, 0)
       .applyQuaternion(this.camera.quaternion)
       .toArray()
@@ -844,7 +862,7 @@ export class BedScene {
     Object.assign(
       this.camera,
       fitOrthographicBounds(
-        this.previewBounds ?? this.layout.bounds,
+        bounds,
         right,
         up,
         this.container.clientWidth / Math.max(1, this.container.clientHeight)
@@ -854,8 +872,9 @@ export class BedScene {
     this.stage.invalidate()
   }
 
-  private center() {
-    const bounds = this.previewBounds ?? this.layout.bounds
+  private center(
+    bounds: ViewerBounds = this.previewBounds ?? this.layout.bounds
+  ) {
     const target = new THREE.Vector3(...bounds.min)
       .add(new THREE.Vector3(...bounds.max))
       .multiplyScalar(0.5)
@@ -872,7 +891,7 @@ export class BedScene {
     this.camera.far = Math.max(3000, diagonal * 8)
     this.controls.target.copy(target)
     this.controls.update()
-    this.fit()
+    this.fit(bounds)
   }
 
   /** Casts the picking ray through a pointer position on the canvas. */

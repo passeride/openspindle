@@ -13,13 +13,15 @@ import type {
 } from "../../firmware/firmware-model"
 import { standsUnder } from "../solids"
 import type { Solid } from "../solids"
-import { PROBE_TOOL } from "../../tools/tool-table"
+import { PROBE_3D_TOOL, PROBE_TOOL } from "../../tools/tool-table"
 import { originStartOffset } from "../../probing/tasks/origin/plan"
 import type {
   Probe3dCorner,
   Probe3dRoutine,
 } from "../../probing/tasks/origin/params"
 import { ORIGIN_ROUTINE, distanceSigns, routineOf } from "./3d-probe/blocks"
+import { LASER_MODE_OFF, LASER_MODE_ON, LASER_TOOL } from "./laser"
+import { PROBE_SETTINGS } from "./wired-probe/blocks"
 import { gridSamples } from "./wired-probe/grid"
 import { CLEARANCE_Z } from "./wired-probe/travel"
 import {
@@ -30,6 +32,7 @@ import {
   tipMachineZ,
 } from "./tool-setter"
 import { Z1_MOTION } from "./motion"
+import { Z1_ROTARY } from "./fourth-axis"
 
 /**
  * The Z1's settings as its firmware (1.1.2) moves by them: `src/configZ1.default` and the
@@ -74,7 +77,18 @@ const Z1 = {
 
 const G_CODES = new Set([10, 28, 32, 38.2, 38.3, 38.4, 38.5, 38.6, 53])
 /** Tool changes and the firmware's automation, and codes of the Z1's NC that move nothing. */
-const M_CODES = new Set([6, 370, 494, 494.1, 494.2, 495])
+const M_CODES = new Set([
+  6,
+  370,
+  491,
+  494,
+  494.1,
+  494.2,
+  495,
+  PROBE_SETTINGS,
+  LASER_MODE_ON,
+  LASER_MODE_OFF,
+])
 /** M480 with a subcode: the firmware's 3D probing, which `routineOf` tells apart by its text. */
 const runsOrigin = (code: number) =>
   Math.trunc(code) === ORIGIN_ROUTINE && code !== ORIGIN_ROUTINE
@@ -237,8 +251,10 @@ class Z1Preview implements GCodeFirmware {
   private readonly frame: Z1Frame
   private active: number | null = null
   private readonly probeRadius: number
+  private readonly setup: FirmwareSetup
 
   constructor(setup: FirmwareSetup) {
+    this.setup = setup
     this.frame = new Z1Frame(setup)
     if (setup.start) this.initialPosition = setup.start
     this.initialUnits = setup.units
@@ -260,6 +276,8 @@ class Z1Preview implements GCodeFirmware {
     const moves = new Moves(block.position)
     const g = (code: number) => block.gCodes.includes(code)
     if (block.mCodes.includes(6)) return this.change(block, moves)
+    if (block.mCodes.includes(491)) return this.calibrate(block, moves)
+    if (block.mCodes.includes(LASER_MODE_ON)) return this.laserOn(block, moves)
     if (block.mCodes.includes(495)) return this.automation(block, moves)
     if (block.mCodes.some(runsOrigin)) return this.originProbing(block)
     if (g(53)) return this.machineMove(block, moves)
@@ -271,7 +289,7 @@ class Z1Preview implements GCodeFirmware {
       this.park(moves, block.tool)
       return { moves: moves.list }
     }
-    // M370, M494: compensation and the probe's laser.
+    // M370, M494, M670: compensation, the probe's laser and its settings.
     return { moves: [] }
   }
 
@@ -595,9 +613,12 @@ class Z1Preview implements GCodeFirmware {
     }
   }
 
-  /** G10 L20: the current position becomes the given work coordinates. */
+  /** G10 L20: the current position becomes the given work coordinates; G10 L2 A, A's zero. */
   private workOffset(block: FirmwareBlock): FirmwareEffect | null {
     const { words, position, scale } = block
+    // G10 L2 P0 A0, the rotary axis's zero at its home, moves nothing the preview draws.
+    const axes = ["X", "Y", "Z", "A"].filter((letter) => words.has(letter))
+    if (words.get("L") === 2 && axes.join() === "A") return { moves: [] }
     if (words.get("L") !== 20 || ![0, 1].includes(words.get("P") ?? 0))
       return null
     const offset: Point3 = [...block.offset]
@@ -612,6 +633,14 @@ class Z1Preview implements GCodeFirmware {
   private park(moves: Moves, tool: number) {
     moves.z(this.frame.z(Z1.clearanceZ), { ...RAPID, tool })
     moves.xy(this.frame.xy(Z1.clearance), { ...RAPID, tool })
+  }
+
+  /**
+   * M321: the change to the laser module (M6 T8888) and laser mode. Its offset puts the focus
+   * where the program moves to, which the preview draws as the tool's tip.
+   */
+  private laserOn(block: FirmwareBlock, moves: Moves): FirmwareEffect {
+    return this.change({ ...block, selectedTool: LASER_TOOL }, moves)
   }
 
   /** M6: the manual tool change, then calibrating the new tool; a held tool changes nothing. */
@@ -656,6 +685,26 @@ class Z1Preview implements GCodeFirmware {
     moves.xy([x, y], back)
   }
 
+  /**
+   * M491 (`fill_cali_scripts` with the held tool): up to the clearance, over the tool setter, a
+   * fast touch, back, a slow touch and up to the safe height, then back up to the clearance and
+   * over to where it began. It measures the held tool again; with a probe, it halts unless the
+   * probe's input fired on the setter (M492.3).
+   */
+  private calibrate(block: FirmwareBlock, moves: Moves): FirmwareEffect {
+    const { frame } = this
+    const [x, y] = moves.at
+    const tool = this.active ?? block.tool
+    const style = { ...RAPID, tool, status: holding(tool) }
+    moves.z(frame.z(Z1.clearanceZ), style)
+    moves.xy(frame.fromAnchor(SETTER_FROM_ANCHOR), style)
+    this.touches(moves, { tool, status: holding(tool), toolSetterTouch: true })
+    moves.z(frame.z(Z1.safeZ), style)
+    moves.z(frame.z(Z1.clearanceZ), style)
+    moves.xy([x, y], style)
+    return { moves: moves.list }
+  }
+
   /** A fast touch, back off, a slow touch: calibration's and the Z probe's (G38 distances). */
   private touches(
     moves: Moves,
@@ -669,6 +718,36 @@ class Z1Preview implements GCodeFirmware {
       rapid: false,
       feed: slow,
     })
+  }
+
+  /**
+   * The 4th axis's Z probe (ATCHandler::fill_zprobe_abs_scripts, M495 with O and no F): over the
+   * chuck's body 3 mm behind where the configuration has its seat, on its rotation axis
+   * (`coordinate.rotation_offset_x`, `_y`), the same fast and slow touches, then work Z there at
+   * `rotation_offset_z` (G10 L20 P0), so work Z0 is on the axis, and back up. On a plate with the
+   * module, the touch is where it sets Z0 on the module's axis; without one, where the probe meets
+   * what is below it.
+   */
+  private rotaryTouch(
+    moves: Moves,
+    offset: Point3,
+    style: Style,
+    by: Pick<Style, "tool" | "status" | "toolSetterTouch">
+  ) {
+    const { anchors, rotaryAxisZ } = this.setup
+    const [seat, axis, height] = anchors.rotary ?? Z1_ROTARY
+    moves.z(this.frame.z(Z1.clearanceZ), style)
+    moves.xy(this.frame.fromAnchor([seat - 3, axis]), style)
+    if (rotaryAxisZ === undefined) this.touches(moves, by)
+    else {
+      const { fast, slow, retract } = Z1.touch
+      const contact = rotaryAxisZ + height - this.setup.workOrigin[2]
+      moves.z(contact, { ...by, rapid: false, feed: fast, probing: true })
+      moves.z(contact + retract, { ...by, ...RAPID })
+      moves.z(contact, { ...by, rapid: false, feed: slow, probing: true })
+    }
+    offset[2] = moves.at[2] - height
+    moves.z(moves.at[2] + Z1.touch.retract, style)
   }
 
   /**
@@ -686,8 +765,7 @@ class Z1Preview implements GCodeFirmware {
     if (x === undefined || y === undefined) return { moves: [] }
     const margin = words.has("C") && words.has("D")
     const zProbe = words.has("O")
-    // Without F, the Z probe is the fourth axis's: not followed.
-    if (zProbe && !words.has("F")) return null
+    const rotary = zProbe && !words.has("F")
     const leveling = ["A", "B", "I", "J", "H"].every((letter) =>
       words.has(letter)
     )
@@ -698,12 +776,16 @@ class Z1Preview implements GCodeFirmware {
     ]
     const clearance = this.frame.z(Z1.clearanceZ)
     const probes = margin || zProbe || leveling
-    if (probes && this.active !== PROBE_TOOL)
-      this.toolChange(moves, block.tool, PROBE_TOOL, true)
-    if (probes) this.active = PROBE_TOOL
+    // The margin takes T0; since 1.1.4 the Z probe and auto-leveling also run with the 3D probe
+    // in T9999 held (ATCHandler, 2026-10-08). Any other tool changes to T0 first.
+    const held =
+      this.active === PROBE_TOOL || (this.active === PROBE_3D_TOOL && !margin)
+    if (probes && !held) this.toolChange(moves, block.tool, PROBE_TOOL, true)
+    if (probes && !held) this.active = PROBE_TOOL
+    const probe = this.active ?? PROBE_TOOL
     // With the probe, it reports holding it, as its change left it.
     const by: Pick<Style, "tool" | "status" | "toolSetterTouch"> = probes
-      ? { tool: PROBE_TOOL, status: holding(PROBE_TOOL) }
+      ? { tool: probe, status: holding(probe) }
       : { tool: block.tool }
     const style = { ...RAPID, ...by }
     if (margin) {
@@ -717,7 +799,8 @@ class Z1Preview implements GCodeFirmware {
       moves.xy([right, front], trace)
       moves.xy([left, front], trace)
     }
-    if (zProbe) {
+    if (rotary) this.rotaryTouch(moves, offset, style, by)
+    else if (zProbe) {
       moves.z(clearance, style)
       moves.xy(work(x + words.get("O")!, y + words.get("F")!), style)
       this.touches(moves, by)
@@ -736,7 +819,13 @@ class Z1Preview implements GCodeFirmware {
       ])
       this.grid({ ...block, words: grid, tool: PROBE_TOOL }, moves, by.status)
     }
-    if (words.has("P")) {
+    if (words.has("P") && rotary) {
+      // Away from the chuck: up, then to the clearance in Y, then in X.
+      moves.z(clearance, style)
+      const [clearX, clearY] = this.frame.xy(Z1.clearance)
+      moves.xy([moves.at[0], clearY], style)
+      moves.xy([clearX, clearY], style)
+    } else if (words.has("P")) {
       moves.z(clearance, style)
       moves.xy(work(x, y), style)
     }

@@ -21,6 +21,11 @@ export type NcPolicy = {
    * compensation before it travels there.
    */
   readonly anchoredProbing: boolean
+  /**
+   * Whether it is a laser operation, which may enter and leave its machine's laser mode
+   * (`MachineLaser`); absent is false.
+   */
+  readonly laser?: boolean
 }
 
 export const PLAIN_NC: NcPolicy = { probing: "none", anchoredProbing: false }
@@ -42,6 +47,8 @@ export type NcUnitState = {
   readonly policy: NcPolicy
   readonly activeTool: number | null
   readonly spindleRunning: boolean
+  /** Whether the machine is in its laser mode, where M3 and M5 switch the laser. */
+  readonly laserMode: boolean
   /** Whether the immediately preceding blocks established machine clearance. */
   readonly clearance: "retracting" | "settled" | null
   /** Millimetres (G21) rather than inches, and absolute distances (G90) rather than relative. */
@@ -63,6 +70,10 @@ export type NcBlockEffect = {
   readonly touch?: true
   /** It parks the machine (`NcParking`): nothing may move after it. */
   readonly park?: true
+  /** It enters (true) or leaves (false) the machine's laser mode. */
+  readonly laserMode?: boolean
+  /** The tool it makes active, as entering laser mode changes to the laser module. */
+  readonly tool?: number
 }
 
 /**
@@ -87,7 +98,8 @@ export type NcParking = {
 
 class UnitError extends Error {}
 
-// Deliberately limited to three-axis lines and arcs, in any plane, as the preview draws them.
+// Deliberately limited to lines and arcs, in any plane, as the preview draws them: three-axis, or
+// lines that turn a 4th axis (A) as well.
 // Offsets, compensation, canned cycles, macros and subprograms need a real postprocessor. Every
 // operation starts in G17 again (`boundary` in compile.ts), so a plane it selects ends with it.
 const G_CODES = new Set([0, 1, 2, 3, 4, 17, 18, 19, 20, 21, 54, 90, 91, 94])
@@ -98,6 +110,7 @@ const LETTERS = new Set([
   "X",
   "Y",
   "Z",
+  "A",
   "I",
   "J",
   "K",
@@ -109,7 +122,7 @@ const LETTERS = new Set([
   "P",
 ])
 /** Words that move the machine or place it by an axis. */
-const AXIS_LETTERS = ["X", "Y", "Z", "I", "J", "K", "R"]
+const AXIS_LETTERS = ["X", "Y", "Z", "A", "I", "J", "K", "R"]
 /** A plain word: a letter and a number, with nothing but spaces between them. */
 const PLAIN_WORD = /^[A-Z]\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/i
 export const isEndWord = (word: Pick<NcWord, "letter" | "value">) =>
@@ -205,6 +218,7 @@ export function readNcUnit(
   let metric = true
   let absolute = true
   let spindleRunning = false
+  let laserMode = false
   let clearance: NcUnitState["clearance"] = null
   let grids = 0
   let touches = 0
@@ -275,6 +289,7 @@ export function readNcUnit(
       policy,
       activeTool,
       spindleRunning,
+      laserMode,
       clearance,
       metric,
       absolute,
@@ -290,6 +305,8 @@ export function readNcUnit(
       if (effect.grid) grids++
       if (effect.touch) touches++
       if (effect.park) parked ??= { line, codes: codesOf(words) }
+      if (effect.laserMode !== undefined) laserMode = effect.laserMode
+      if (effect.tool !== undefined) activeTool = effect.tool
       return { original, words, delimiter: null }
     }
     const seen = new Set<string>()
@@ -301,7 +318,7 @@ export function readNcUnit(
         (letter === "M" && !M_CODES.has(value))
       )
         throw new UnitError(
-          `${letter}${value} is unsupported when combining operations. Export plain three-axis NC without offsets, compensation, cycles or subprograms.`
+          `${letter}${value} is unsupported when combining operations. Export plain three- or four-axis NC without offsets, compensation, cycles or subprograms.`
         )
       if (letter !== "G" && letter !== "M" && seen.has(letter))
         throw new UnitError(`Repeated ${letter} words are ambiguous.`)

@@ -1,17 +1,18 @@
-import { surfaceDepth } from "./surface-depth"
+import { liftTowardEye, surfaceDepth } from "./surface-depth"
 import { referenceObjects } from "./reference-model"
 import { materialFinish } from "./material-finish"
 import { DEFAULT_VIEWER_LAYERS } from "./viewer-input"
 import * as THREE from "three"
 import { billboarding } from "three/tsl"
-import { MeshBasicNodeMaterial } from "three/webgpu"
+import { LineBasicNodeMaterial, MeshBasicNodeMaterial } from "three/webgpu"
 import type { RemovalGrid } from "@/domain/tools/material-removal"
 import { RemovalStockGeometry } from "./removal-stock"
 import { removalSurfaces } from "./removal-surface"
 import { Line2 } from "three/addons/lines/webgpu/Line2.js"
 import { LineGeometry } from "three/addons/lines/LineGeometry.js"
 import { SeeThroughLineMaterial } from "./see-through-line"
-import { definitionFinish } from "@/domain/fixtures/catalog"
+import { definitionFinish, fixtureModelChuck } from "@/domain/fixtures/catalog"
+import { jawTravel } from "@/domain/plate/workholding"
 import {
   SURFACE_FINISHES,
   surfaceMaterialOf,
@@ -32,6 +33,7 @@ import {
 } from "@/lib/three-assets"
 import type { Stock } from "@/domain/stock/stock"
 import type {
+  ViewerPinSet,
   ViewerPlate,
   ViewerProblem,
 } from "@/components/workspace/viewer/viewer-input"
@@ -70,6 +72,7 @@ import type { Collide } from "./touch-marker"
 import { GRID_COLORS } from "./viewer-stage"
 import type { ViewerAssets } from "./viewer-assets"
 import { toolSetterModel } from "./tool-setter-model"
+import { screwHeadModel } from "./screw-model"
 
 export type PlatePresentation = PathPresentation & {
   removal: RemovalGrid | null
@@ -178,6 +181,7 @@ const PRESENTATION_EQUALITY: FieldEquality<PlatePresentation> = {
     a === b || (!!a && !!b && a.every((value, index) => value === b[index])),
   hiddenFixtures: sameIds,
   ghosts: sameGhosts,
+  dimmed: Object.is,
   liveTool: (a, b) =>
     a === b ||
     (!!a &&
@@ -198,6 +202,85 @@ export type PlateViewContext = {
 
 function boundsCenter({ min, max }: ViewerBounds): Point3 {
   return [(min[0] + max[0]) / 2, (min[1] + max[1]) / 2, (min[2] + max[2]) / 2]
+}
+
+/** How see-through a pin's keep-out zone is drawn. */
+const KEEP_OUT_OPACITY = 0.12
+
+/** A cylinder standing on the bed's Z: three.js's cylinders stand along Y. */
+function standingCylinder(
+  radius: number,
+  bottom: number,
+  top: number,
+  material: THREE.Material,
+  openEnded = false
+) {
+  const height = Math.max(top - bottom, 0.01)
+  const geometry = new THREE.CylinderGeometry(
+    radius,
+    radius,
+    height,
+    32,
+    1,
+    openEnded
+  )
+  geometry.rotateX(Math.PI / 2)
+  const mesh = new THREE.Mesh(geometry, material)
+  mesh.position.z = bottom + height / 2
+  return mesh
+}
+
+/**
+ * A plate's dowel pins as fixtures stand: each a steel cylinder from the spoilboard, through the
+ * stock, to its height above it, so neither of its ends lies in the stock's top; round it, its
+ * keep-out, faint and open at both ends, so it shares no face with the stock.
+ */
+function pinObjects(set: ViewerPinSet): THREE.Group {
+  const group = new THREE.Group()
+  group.userData.pinSet = set.id
+  for (const pin of set.pins) {
+    const steel = surfaceDepth(
+      new THREE.MeshStandardMaterial({
+        color: "#c3c8ce",
+        metalness: 0.6,
+        roughness: 0.35,
+      }),
+      "fixture"
+    )
+    const body = standingCylinder(
+      pin.radius,
+      pin.bottom[2],
+      pin.bottom[2] + pin.height,
+      steel
+    )
+    const zone = standingCylinder(
+      pin.keepOut.radius,
+      pin.keepOut.bottom,
+      pin.keepOut.top,
+      new THREE.MeshBasicMaterial({
+        color: "#f59e0b",
+        transparent: true,
+        opacity: KEEP_OUT_OPACITY,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+      }),
+      true
+    )
+    for (const mesh of [body, zone]) {
+      mesh.position.x = pin.bottom[0]
+      mesh.position.y = pin.bottom[1]
+      group.add(mesh)
+    }
+  }
+  return group
+}
+
+/** The program line a frame of playback is at; null without one, which shows the whole program. */
+function frameLine(frame: PathPresentation["frame"]): number | null {
+  if (!frame) return null
+  return frame.source === "preview"
+    ? frame.line
+    : frame.index.plan.line[frame.move]
 }
 
 function replaceChildren(group: THREE.Group, children: THREE.Object3D[]) {
@@ -341,6 +424,9 @@ function selectionOutline(color: THREE.Color, { bounds }: MachineBed) {
  */
 const PCB_LAMINATE = "#cfc68f"
 
+/** How far the stock's edges are drawn towards the eye, mm: too little to see them move. */
+const STOCK_EDGE_LIFT = 0.05
+
 /** How a stock's face is drawn: its colour and finish. */
 type StockFace = SurfaceFinish & { readonly color: THREE.Color }
 
@@ -454,14 +540,22 @@ function stockObjects(
   ])
   block.renderOrder = 1
   block.position.set(...boundsCenter(bounds))
+  // The bottom edges lie on the fixture under the stock, which would show them as dashes, so the
+  // edges are lifted. They draw after the faces and, as the faces do, write no depth: drawn
+  // first, their depth would cut into the top face along its edge.
   const edges = new THREE.LineSegments(
     stockEdges(geometry, top.color, body.color),
-    new THREE.LineBasicMaterial({
-      vertexColors: true,
-      transparent: true,
-      opacity: 0.8,
-    })
+    liftTowardEye(
+      new LineBasicNodeMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.8,
+        depthWrite: false,
+      }),
+      STOCK_EDGE_LIFT
+    )
   )
+  edges.renderOrder = 2
   edges.position.copy(block.position)
   return [block, edges]
 }
@@ -588,7 +682,11 @@ export class PlateView {
   private readonly context: PlateViewContext
   private readonly bed = new THREE.Group()
   private readonly toolSetter = new THREE.Group()
+  /** The heads of the screws the fixtures are held down with. */
+  private readonly screws = new THREE.Group()
   private readonly fixtures = new THREE.Group()
+  /** The plate's standing dowel pins, a group per Dowel holes operation. */
+  private readonly pins = new THREE.Group()
   private fixtureMaterials: THREE.Material[] = []
   /** Placeholder boxes are this view's own; model clones share their templates' geometry. */
   private fixtureGeometries: THREE.BufferGeometry[] = []
@@ -607,6 +705,11 @@ export class PlateView {
   >
   /** Each drawn fixture's placed group, by instance id. */
   private readonly fixtureGroups = new Map<string, THREE.Group>()
+  /** Each drawn chuck's jaws, by its instance id: what each slides in, and which way. */
+  private readonly fixtureJaws = new Map<
+    string,
+    readonly { readonly group: THREE.Group; readonly slide: Point3 }[]
+  >()
   /** The selected item's box outline. */
   private readonly outline = new THREE.Group()
   private readonly markers: SetupMarkers
@@ -666,6 +769,8 @@ export class PlateView {
       this.bed,
       this.toolSetter,
       this.fixtures,
+      this.screws,
+      this.pins,
       this.stock,
       this.reference,
       this.path.group,
@@ -679,6 +784,7 @@ export class PlateView {
     )
     this.buildSetup(plate)
     this.loadFixtures(plate)
+    this.placeJaws()
     this.place(placement)
     this.applyPresentation()
   }
@@ -702,6 +808,7 @@ export class PlateView {
     this.preview = null
     this.buildSetup(plate)
     if (!samePlate(previous, plate, ["fixtures"])) this.loadFixtures(plate)
+    this.placeJaws()
     this.path.update(plate)
     this.applyPresentation()
     this.renderOutline()
@@ -818,6 +925,7 @@ export class PlateView {
       this.stock,
       this.reference,
       this.toolSetter,
+      this.screws,
       this.decoration,
       this.outline,
       this.machineOrigin,
@@ -843,6 +951,7 @@ export class PlateView {
       this.toolSetter,
       plate.toolSetter ? [toolSetterModel(plate.toolSetter)] : []
     )
+    replaceChildren(this.screws, (plate.screws ?? []).map(screwHeadModel))
     this.axes.position.set(...plate.workOrigin)
     this.reference.position.set(...plate.workOrigin)
     if (this.reference.userData.model !== plate.reference) {
@@ -851,6 +960,7 @@ export class PlateView {
     }
     this.stock.position.set(0, 0, 0)
     replaceChildren(this.stock, stockObjects(plate))
+    replaceChildren(this.pins, (plate.pins ?? []).map(pinObjects))
     this.drawnRemoval = null
     const anchors = anchorMarkers(plate)
     replaceChildren(
@@ -868,6 +978,7 @@ export class PlateView {
     this.fixtureGeometries = []
     this.fixtures.clear()
     this.fixtureGroups.clear()
+    this.fixtureJaws.clear()
     for (const instance of plate.fixtures ?? []) {
       const model = instance.definition.model
       if (!instance.enabled || !model) continue
@@ -917,12 +1028,52 @@ export class PlateView {
     placed.visible = !this.presentation.hiddenFixtures.includes(instance.id)
     this.fixtureGroups.set(instance.id, placed)
     this.fixtures.add(placed)
+    if (template) this.addJaws(instance, model, material, placed)
     // A selected fixture that loads shows selected by its colour rather than its box.
     const selected = this.selectedItem
     if (selected?.kind === "fixture" && selected.id === instance.id)
       this.renderOutline()
     // A fixture that loads while it is dragged starts where the drag has it.
     this.applyPreview()
+    this.context.invalidate()
+  }
+
+  /** A chuck's jaws, each loaded into a group of its own in the fixture's, which slides it. */
+  private addJaws(
+    instance: FixtureInstance,
+    model: FixtureModel,
+    material: THREE.Material,
+    placed: THREE.Group
+  ) {
+    const chuck = fixtureModelChuck(model)
+    if (!chuck) return
+    const generation = this.fixtureGeneration
+    const jaws = chuck.jaws.map((jaw) => {
+      const group = new THREE.Group()
+      placed.add(group)
+      void this.context.assets.fixture(jaw.source).then((template) => {
+        if (!template || generation !== this.fixtureGeneration) return
+        group.add(fixtureMesh(model, template, material))
+        this.context.invalidate()
+      })
+      return { group, slide: jaw.slide }
+    })
+    this.fixtureJaws.set(instance.id, jaws)
+    this.placeJaws()
+  }
+
+  /** Slides each chuck's jaws onto the plate's stock. */
+  private placeJaws() {
+    const plate = this.current
+    for (const [id, jaws] of this.fixtureJaws) {
+      const instance = plate.fixtures?.find((item) => item.id === id)
+      if (!instance) continue
+      const travel = jawTravel(instance, plate)
+      jaws.forEach(({ group, slide }, index) => {
+        const by = travel[index] ?? 0
+        group.position.set(slide[0] * by, slide[1] * by, slide[2] * by)
+      })
+    }
     this.context.invalidate()
   }
 
@@ -1032,10 +1183,23 @@ export class PlateView {
     this.toolSetter.visible = layers.toolSetter
     this.bed.visible = layers.bed
     this.fixtures.visible = layers.fixtures
+    this.screws.visible = layers.fixtures
     this.reference.visible = layers.reference
     this.stock.visible = presentation.showStock
     for (const [id, group] of this.fixtureGroups)
       group.visible = !presentation.hiddenFixtures.includes(id)
+    // Pins put in during the program stand from the stop that installs them on.
+    this.pins.visible = layers.fixtures
+    const line = frameLine(presentation.frame)
+    for (const group of this.pins.children) {
+      const set = this.current.pins?.find(
+        ({ id }) => id === group.userData.pinSet
+      )
+      group.visible =
+        !!set &&
+        !presentation.hiddenFixtures.includes(set.id) &&
+        (set.fromLine === null || line === null || line >= set.fromLine)
+    }
     this.path.present(presentation)
     this.problems.show(presentation.problems, presentation.shownProblem)
     const { machineOrigin } = presentation

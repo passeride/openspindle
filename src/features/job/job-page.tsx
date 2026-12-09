@@ -6,9 +6,26 @@ import {
   useSelectedPlate,
   useWorkspace,
 } from "@/app/workspace/workspace-context"
-import { activePlate } from "@/domain/plate/active"
-import { firstToolChange } from "@/machine/contract"
-import { useFreshTelemetry } from "@/platform/machine"
+import {
+  isSuppressed,
+  runPlate,
+  skippedOperations,
+} from "@/domain/plate/active"
+import type { Operation } from "@/domain/operations/operation"
+import type { Plate } from "@/domain/plate/plate"
+import { useSkippedOperations } from "@/app/job/run-selection"
+import {
+  heightMapLost,
+  resumeIssue,
+  resumePlate,
+  resumeProgram,
+  useResumeRequest,
+} from "@/app/job/resume"
+import type { ResumeRequest } from "@/app/job/resume"
+import { machineProgram } from "@/app/workspace/machine-program"
+import type { ViewerGhost } from "@/components/workspace/viewer/viewer-input"
+import { firstToolChange, isHeightCompensationOff } from "@/machine/contract"
+import { useFreshTelemetry, useMachineSnapshot } from "@/platform/machine"
 import {
   Empty,
   EmptyDescription,
@@ -53,6 +70,7 @@ import { useJobTimeline } from "./use-job-timeline"
 import type { JobTimeline } from "./use-job-timeline"
 import { useJobView } from "./use-job-view"
 import { JobZProbeOption } from "./job-z-probe-option"
+import { ResumeCard } from "./resume-card"
 import { zJobIssue } from "./z-probe-job"
 import { kitForPlate } from "@/domain/fixtures/catalog"
 
@@ -64,10 +82,21 @@ function JobPanel({
   view,
   subject,
   check,
+  source,
+  skipped,
+  resume,
+  timeline,
 }: {
   view: JobView
   subject: JobSubject | null
   check: ProgramCheck
+  /** The selected plate itself, whose operations Run may include or leave out. */
+  source: Plate | null
+  /** The operations the plate machines that Run leaves out. */
+  skipped: readonly Operation[]
+  /** The resume of a job being prepared, which Run sends instead of the plate. */
+  resume: ResumeRequest | null
+  timeline: JobTimeline
 }) {
   const actions = useJobActions()
   const calibrationRun = useCalibrationRunRecord()
@@ -78,24 +107,49 @@ function JobPanel({
     dialog?.kind === calibrationRunDialog(calibrationRun).kind
   const runJob = useRunJob()
   const library = useWorkspace((state) => state.tools)
-  // The machine holds the program's first tool: Run may keep it rather than change to it.
+  // The machine holds the program's first tool. Run keeps it only where it refuses no Keep tool:
+  // a machine that changes tools by hand forgets its tool first, so the first change installs
+  // and measures it, and the job's plan includes that change. Never for a resume, which
+  // measures its bit again, nor ahead of a Z probe, which changes tools.
+  const { features } = useMachineSnapshot()
   const held = useFreshTelemetry()?.tool ?? null
-  const source = subject?.compiled.program.source ?? null
+  const program = subject?.compiled.program.source ?? null
   const firstTool = useMemo(
-    () => (source === null ? null : firstToolChange(source)),
-    [source]
+    () => (program === null ? null : firstToolChange(program)),
+    [program]
   )
   const [keep, setKeep] = useState(false)
-  const keepable =
+  const holdsFirst =
     view.kind === "idle" && firstTool !== null && held === firstTool
+  const keepable =
+    holdsFirst &&
+    features?.atc === true &&
+    !resume &&
+    !subject?.plate.setup.probeBeforeRun
   const keptTool = keepable && keep ? firstTool : null
+  const idle = view.kind === "idle"
+  const telemetry = useFreshTelemetry()
+  const lost = resume
+    ? heightMapLost(
+        resume.outcome,
+        !telemetry || isHeightCompensationOff(telemetry)
+      )
+    : false
+  const resumePlateNow = useWorkspace((state) =>
+    resume
+      ? state.plates.find((plate) => plate.id === resume.plate.id)
+      : undefined
+  )
   const checklist = useRunChecklist(
     subject?.plate ?? null,
     subject?.compiled ?? null,
-    check
+    check,
+    idle && !resume ? skipped : [],
+    idle && !resume && source ? source.operations.filter(isSuppressed) : []
   )
   const run: MachineAction = {
     reason:
+      (resume && resumeIssue(resume, lost)) ??
       checklist.blocker ??
       (subject?.plate.setup.probeBeforeRun
         ? zJobIssue(
@@ -121,9 +175,12 @@ function JobPanel({
         view={view}
         actions={actions}
         run={run}
-        keepTool={
-          keepable
-            ? { tool: firstTool, kept: keep, onKeptChange: setKeep }
+        firstTool={
+          holdsFirst
+            ? {
+                tool: firstTool,
+                keep: keepable ? { kept: keep, onKeptChange: setKeep } : null,
+              }
             : null
         }
       />
@@ -131,6 +188,14 @@ function JobPanel({
         <div className="flex flex-col gap-3 p-3">
           <JobSummary view={view} subject={subject} />
           <JobLiveControls />
+          {resume && (
+            <ResumeCard
+              request={resume}
+              timeline={timeline}
+              lost={lost}
+              current={resumePlateNow}
+            />
+          )}
           {view.kind === "idle" && subject && (
             <JobZProbeOption plate={subject.plate} />
           )}
@@ -155,6 +220,7 @@ function JobPanel({
               }
               actions={actions}
               checklist={checklist}
+              choosable={idle && !resume ? source : null}
               parts={Math.max(1, preparedProgram(check)?.parts.length ?? 1)}
             />
           )}
@@ -234,16 +300,56 @@ export function JobPage({
 }) {
   const view = useJobView()
   const selectedPlate = useSelectedPlate()
-  const selectedCompiled = useCompiledPlate(selectedPlate)
-  // The plate as it machines: what Run checks, sends and follows.
+  const skippedIds = useSkippedOperations()
+  // The plate as Run machines it, without the operations it skips: what Run checks, previews,
+  // sends and follows.
+  const runnable = useMemo(
+    () => (selectedPlate ? runPlate(selectedPlate, skippedIds) : null),
+    [selectedPlate, skippedIds]
+  )
+  const skipped = useMemo(
+    () => (selectedPlate ? skippedOperations(selectedPlate, skippedIds) : []),
+    [selectedPlate, skippedIds]
+  )
+  const selectedCompiled = useCompiledPlate(runnable)
   const selected = useMemo(
     () =>
-      selectedPlate && selectedCompiled
-        ? { plate: activePlate(selectedPlate), compiled: selectedCompiled }
+      runnable && selectedCompiled
+        ? { plate: runnable, compiled: selectedCompiled }
         : null,
-    [selectedPlate, selectedCompiled]
+    [runnable, selectedCompiled]
   )
-  const subject = jobSubject(view, selected)
+  // A resume being prepared replaces the selected plate while no job is on show: the job's
+  // program to choose where to resume on, then the resume program Run sends.
+  const request = useResumeRequest()
+  const resume = view.kind === "idle" ? request : null
+  const workspacePlates = useWorkspace((state) => state.plates)
+  const resuming = useMemo(() => {
+    if (!resume) return null
+    const plate = resumePlate(
+      resume,
+      workspacePlates.find((item) => item.id === resume.plate.id)
+    )
+    const original: JobSubject = {
+      plate,
+      compiled: resume.original,
+      tools: resume.tools,
+    }
+    if (resume.stage === "choose")
+      return { subject: original, line: resume.line, ghost: null }
+    const program = resumeProgram(resume)
+    if (!program.ok)
+      return { subject: original, line: resume.line, ghost: null }
+    const { compiled, resumeLine, skipped: left } = program.value
+    // What the job already did, drawn faint where it was.
+    const ghost: ViewerGhost | null = left && {
+      operationId: "resume-skipped",
+      program: machineProgram(plate, resume.original.program),
+      lines: [left],
+    }
+    return { subject: { ...original, compiled }, line: resumeLine, ghost }
+  }, [resume, workspacePlates])
+  const subject = jobSubject(view, resuming?.subject ?? selected)
   const check = useCompiledProgramCheck(subject?.compiled ?? null)
   const timeline = useJobTimeline(subject, followTarget(view))
   const prediction = useCutPrediction(subject)
@@ -260,6 +366,12 @@ export function JobPage({
     seekLine(requestedLine)
     onRequestedLineShown()
   }, [requestedLine])
+  // A resume shows where it starts: on the job's program to choose it, then on its own.
+  const resumeKey =
+    resume && resuming ? `${resume.stage}:${resuming.line}` : null
+  useEffect(() => {
+    if (resuming) seekLine(resuming.line)
+  }, [resumeKey])
 
   return (
     <ResizablePanelGroup
@@ -275,7 +387,15 @@ export function JobPage({
         maxSize={640}
         groupResizeBehavior="preserve-pixel-size"
       >
-        <JobPanel view={view} subject={subject} check={check} />
+        <JobPanel
+          view={view}
+          subject={subject}
+          check={check}
+          source={selectedPlate}
+          skipped={skipped}
+          resume={resume}
+          timeline={timeline}
+        />
       </ResizablePanel>
       <ResizableHandle withHandle aria-label="Resize job panel" />
       <ResizablePanel id="job-viewer" minSize={320}>
@@ -283,7 +403,11 @@ export function JobPage({
           className="relative flex h-full min-h-0 min-w-0 flex-col"
           aria-label="Job preview"
         >
-          <JobViewer shown={subject} frames={timeline.frames} />
+          <JobViewer
+            shown={subject}
+            frames={timeline.frames}
+            ghost={resuming?.ghost ?? null}
+          />
           <JobTimelineBar
             timeline={timeline}
             details={

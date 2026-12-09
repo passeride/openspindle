@@ -2,6 +2,7 @@ import {
   Anvil,
   Box,
   Disc3,
+  Equal,
   Grid3x3,
   Paperclip,
   Pin,
@@ -19,6 +20,7 @@ export const FIXTURE_ICONS: Record<FixtureKind, LucideIcon> = {
   holder: Pin,
   vise: Anvil,
   "vacuum-bed": Wind,
+  parallel: Equal,
   rotary: Disc3,
   other: Box,
 }

@@ -75,6 +75,7 @@ function useOpenedFiles(take: (files: File[]) => void) {
 /**
  * Files dropped anywhere in the workspace, or opened from Finder: NC programs join the selected
  * plate, a plate exported with its setup comes in as a plate of its own, and a project opens.
+ * A drop zone inside it that takes files itself stops their drag events from reaching it.
  */
 export function FileDropZone({ children }: { children: ReactNode }) {
   const dialog = useOpenDialog()
@@ -82,6 +83,20 @@ export function FileDropZone({ children }: { children: ReactNode }) {
   const depth = useRef(0)
   const [dragging, setDragging] = useState(false)
   useOpenedFiles(take)
+  // A drop ends the drag wherever it lands, even on a drop zone that keeps it from bubbling
+  // here, where no drag leave follows to hide the overlay.
+  useEffect(() => {
+    const reset = () => {
+      depth.current = 0
+      setDragging(false)
+    }
+    window.addEventListener("drop", reset, true)
+    window.addEventListener("dragend", reset, true)
+    return () => {
+      window.removeEventListener("drop", reset, true)
+      window.removeEventListener("dragend", reset, true)
+    }
+  }, [])
   const accepts = (event: DragEvent) => dialog === null && carriesFiles(event)
   return (
     <div

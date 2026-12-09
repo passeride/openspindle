@@ -6,7 +6,8 @@
  * a machine's firmware (`GCodeFirmware`) places the codes it reads its own way:
  * machine coordinates, probing and tool changes. Blocks it cannot follow are left
  * out, so the preview is not a machining verification or collision check. Lines that
- * cannot run as written (`readNcBlock`) are left out too, and reported (`unreadable`).
+ * cannot run as written (`readNcBlock`) are left out too, and reported (`unreadable`), as are
+ * arcs whose centre does not fit their end points (`invalidArcs`).
  */
 import { readNcBlock } from "@/machine/contract"
 import type { NcBlockProblem } from "@/machine/contract"
@@ -47,6 +48,12 @@ export interface GCodeSegment {
   routine?: true
   /** A chord of an arc (G2, G3), which the preview draws the arc with. */
   arc?: true
+  /**
+   * The rotary axis's angle (A, degrees) at its start and end, where either is not 0: the stock
+   * on a 4th axis turns by it about the axis, while the tool moves from `start` to `end` as
+   * every move does, in the machine's work coordinates (`inStockFrame` follows it on the stock).
+   */
+  a?: readonly [number, number]
   /** A G53 block's own move, which the firmware places in machine coordinates. */
   machine?: true
   /**
@@ -168,6 +175,8 @@ export interface GCodeFirmware {
    * machine was at Run; absent, at the work origin.
    */
   readonly initialPosition?: Point3
+  /** The rotary axis's angle (A, degrees) as the program starts; absent, 0. */
+  readonly initialA?: number
   /** The machine’s unit mode when the player starts. Absent, millimetres. */
   readonly initialUnits?: "mm" | "in"
   /** The machine's distance mode when the player starts. Absent, absolute distances. */
@@ -178,6 +187,16 @@ export interface GCodeFirmware {
 export type UnreadableLines = {
   readonly line: number
   readonly problem: NcBlockProblem
+  readonly count: number
+}
+
+/**
+ * The arcs a program holds that the preview cannot draw, as their centre does not fit their end
+ * points: the first, and how many. The machine still runs them, along a path the preview does not
+ * show.
+ */
+export type InvalidArcs = {
+  readonly line: number
   readonly count: number
 }
 
@@ -200,6 +219,8 @@ export interface GCodeProgram {
   tools: number[]
   /** Lines the preview leaves out as they cannot run as written; null when every line can. */
   unreadable: UnreadableLines | null
+  /** Arcs the preview leaves out as their centre does not fit their end points; null when none. */
+  invalidArcs: InvalidArcs | null
   /** The preview stopped at a line or segment limit. */
   truncated?: true
   /**
@@ -222,6 +243,8 @@ export const MAX_PROGRAM_LINES = 1_000_000
 /** One line can tessellate into many arc segments; the preview stops at this many. */
 const MAX_SEGMENTS = 1_000_000
 const EPSILON = 1e-7
+/** The most a move turns the rotary axis in one segment, in degrees. */
+const ROTARY_STEP = 2
 
 const length = (a: Point3, b: Point3) =>
   Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2])
@@ -368,10 +391,15 @@ export function parseGCode(
   const tools = new Set<number>()
   let firstUnreadable: Omit<UnreadableLines, "count"> | null = null
   let unreadableCount = 0
+  let firstInvalidArc: number | null = null
+  let invalidArcCount = 0
   let position: Point3 = firmware?.initialPosition
     ? [...firmware.initialPosition]
     : [0, 0, 0]
   let offset: Point3 = [0, 0, 0]
+  /** The rotary axis's angle, in degrees, and the offset G92 A sets on it. */
+  let angle = firmware?.initialA ?? 0
+  let angleOffset = 0
   let absolute = firmware?.initialAbsolute ?? true
   let incrementalArcCenters = true
   let scale = firmware?.initialUnits === "in" ? 25.4 : 1
@@ -404,13 +432,15 @@ export function parseGCode(
     rapid: boolean,
     line: number,
     made?: FirmwareMove,
-    kind?: "routine" | "machine" | "arc"
+    kind?: "routine" | "machine" | "arc",
+    endAngle = angle
   ) => {
     if (segments.length >= MAX_SEGMENTS) {
       segmentLimit.reached = true
       return
     }
-    if (length(position, end) < EPSILON) {
+    const turns = Math.abs(endAngle - angle) >= EPSILON
+    if (length(position, end) < EPSILON && !turns) {
       position = [...end]
       const before = segments.at(-1)
       if (made?.wait && before) before.wait = made.wait
@@ -451,9 +481,11 @@ export function parseGCode(
     }
     if (made?.wait) segment.wait = made.wait
     if (made?.workOffset) segment.workOffset = [...made.workOffset]
+    if (turns || Math.abs(angle) >= EPSILON) segment.a = [angle, endAngle]
     segments.push(segment)
     tools.add(movedBy)
     position = [...end]
+    angle = endAngle
   }
 
   /** The work offset from the next segment on, and whether its block set work Z. */
@@ -520,6 +552,7 @@ export function parseGCode(
         omitMotion = true
       } else if (g === 92.1) {
         setOffset([0, 0, 0], false)
+        angleOffset = 0
         omitMotion = true
       } else if (g === 80) motion = null
       else if (
@@ -533,6 +566,14 @@ export function parseGCode(
         if (g >= 81 && g <= 89) motion = null
       }
     }
+    // Smoothieware moves for a G word, or for a block that starts with coordinates or F in the
+    // last motion (GcodeDispatch); one that starts with an M code and has no G moves nothing,
+    // whatever coordinates the M code reads.
+    if (
+      !gCodes.length &&
+      block.words.find(({ letter }) => letter !== "N")?.letter === "M"
+    )
+      omitMotion = true
     // Where G0 has its own rate, a block starting with F is G1's, as Smoothieware reads it.
     if (
       seek !== null &&
@@ -624,6 +665,7 @@ export function parseGCode(
             "L",
             "H",
             "D",
+            "A",
           ].includes(word)
       )
     )
@@ -635,8 +677,9 @@ export function parseGCode(
           next[axisIndex] = position[axisIndex] - words.get(axis)! * scale
       })
       setOffset(next, words.has("Z"))
+      if (words.has("A")) angleOffset = angle - words.get("A")!
     }
-    const hasAxes = ["X", "Y", "Z"].some((axis) => words.has(axis))
+    const hasAxes = ["X", "Y", "Z", "A"].some((axis) => words.has(axis))
     const hasArc = motion === 2 || motion === 3
     if (
       omitMotion ||
@@ -653,7 +696,19 @@ export function parseGCode(
           ? words.get(axis)! * scale + offset[axisIndex]
           : position[axisIndex] + words.get(axis)! * scale
     })
-    if (!target.every(Number.isFinite)) continue
+    let targetAngle = angle
+    if (words.has("A"))
+      targetAngle = absolute
+        ? words.get("A")! + angleOffset
+        : angle + words.get("A")!
+    if (!target.every(Number.isFinite) || !Number.isFinite(targetAngle))
+      continue
+    // An arc that turns the rotary axis too is not drawn; the tool still ends at its target.
+    if (hasArc && words.has("A")) {
+      position = target
+      angle = targetAngle
+      continue
+    }
     if (hasArc) {
       // Only arcs with relative centres are drawn; the tool still ends at the target.
       const points = incrementalArcCenters
@@ -667,11 +722,38 @@ export function parseGCode(
           )
         : null
       if (!points) {
+        // Absolute centres (G90.1) are not drawn either; the program rules report those.
+        if (incrementalArcCenters) {
+          firstInvalidArc ??= line
+          invalidArcCount++
+        }
         position = target
         continue
       }
       for (const point of points) append(point, false, line, undefined, "arc")
-    } else append(target, motion === 0, line)
+    } else if (Math.abs(targetAngle - angle) > ROTARY_STEP) {
+      // A move that turns the rotary axis is drawn in steps, which follow it on the stock.
+      const from = position
+      const fromAngle = angle
+      const steps = Math.ceil(Math.abs(targetAngle - fromAngle) / ROTARY_STEP)
+      for (let step = 1; step <= steps; step++) {
+        const t = step / steps
+        append(
+          step === steps
+            ? target
+            : (from.map(
+                (value, axis) => value + (target[axis] - value) * t
+              ) as Point3),
+          motion === 0,
+          line,
+          undefined,
+          undefined,
+          step === steps
+            ? targetAngle
+            : fromAngle + (targetAngle - fromAngle) * t
+        )
+      }
+    } else append(target, motion === 0, line, undefined, undefined, targetAngle)
   }
 
   const min: Point3 = [Infinity, Infinity, Infinity]
@@ -702,6 +784,10 @@ export function parseGCode(
       ...firstUnreadable,
       count: unreadableCount,
     },
+    invalidArcs:
+      firstInvalidArc === null
+        ? null
+        : { line: firstInvalidArc, count: invalidArcCount },
     offsets,
     ...((segmentLimit.reached || sourceLineCount > MAX_PROGRAM_LINES) && {
       truncated: true,

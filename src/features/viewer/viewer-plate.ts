@@ -1,7 +1,12 @@
+import { screwHeads } from "@/domain/plate/stock-holders"
 import type {
+  ViewerPinSet,
   ViewerPlate,
   ViewerToolRun,
 } from "@/components/workspace/viewer/viewer-input"
+import { dowelPinsId, standingPins } from "@/domain/compile/dowel-keep-out"
+import { kitForPlate } from "@/domain/fixtures/catalog"
+import { activePlate } from "@/domain/plate/active"
 import type { CompiledPlate } from "@/domain/compile/compile"
 import type { GCodeProgram } from "@/domain/nc/gcode"
 import { plateToolpathBounds } from "@/domain/compile/toolpath-bounds"
@@ -10,6 +15,8 @@ import { toolShape } from "@/domain/tools/tool-shape"
 import type { Tool } from "@/domain/tools/tool"
 import { anchorDisplayName, bedAnchors } from "@/domain/anchors/stored-anchors"
 import { machineProgram } from "@/app/workspace/machine-program"
+import { inStockFrame } from "@/domain/nc/rotary"
+import { workRotaryAxis } from "@/domain/plate/workholding"
 import type { RuleSettings } from "@/machine/contract"
 import { toolSetterPlacement } from "@/domain/fixtures/makera-z1/tool-setter-placement"
 
@@ -76,6 +83,38 @@ function toolRuns(
 }
 
 /**
+ * The plate's standing dowel pins as the view draws them: each through the stock into the
+ * spoilboard and up to its height above the stock, with its keep-out round it. Pins put in after
+ * their operation stand from the line after its program, where the program stops for them.
+ */
+function viewerPins(plate: Plate, compiled: CompiledPlate): ViewerPinSet[] {
+  const machined = activePlate(plate)
+  const [ox, oy, oz] = plate.setup.workOrigin
+  return standingPins(machined, kitForPlate(machined)).map((set) => {
+    const span = compiled.spans.find(
+      ({ operationId }) => operationId === set.operationId
+    )
+    return {
+      id: dowelPinsId(set.operationId),
+      fromLine: set.installed || !span ? null : span.endLine + 1,
+      pins: set.zones.map((zone) => {
+        const bottom = zone.stockBottom - set.depth
+        return {
+          bottom: [ox + zone.x, oy + zone.y, oz + bottom],
+          radius: zone.pinRadius,
+          height: zone.pinTop - bottom,
+          keepOut: {
+            radius: zone.pinRadius + zone.margin,
+            bottom: oz + zone.stockTop,
+            top: oz + zone.top,
+          },
+        }
+      }),
+    }
+  })
+}
+
+/**
  * What the 3D viewer draws for a plate: its compiled program at its single work origin, as its
  * machine moves through it (`machine`, such as a Run's plan from where the machine was, else the
  * plate's own placement), and the library's tools on its tool table. Cached per plate object, so
@@ -89,9 +128,16 @@ export function toViewerPlate(
   settings: RuleSettings = DEFAULT_RULE_SETTINGS
 ): ViewerPlate {
   const cached = viewerPlates.get(plate)
-  const machineProgramOf = machine ?? machineProgram(plate, compiled.program)
+  // On a 4th axis, the moves are drawn on the stock as it stands at A 0.
+  const axis = workRotaryAxis(plate.setup)
+  const onStock = (program: GCodeProgram) =>
+    axis ? inStockFrame(program, axis) : program
+  const program = onStock(compiled.program)
+  const machineProgramOf = onStock(
+    machine ?? machineProgram(plate, compiled.program)
+  )
   if (
-    cached?.viewerPlate.program === compiled.program &&
+    cached?.viewerPlate.program === program &&
     cached.viewerPlate.machineProgram === machineProgramOf &&
     cached.library === library &&
     cached.settings === settings
@@ -110,7 +156,7 @@ export function toViewerPlate(
         : []
     }),
     name: plate.name,
-    program: compiled.program,
+    program,
     machineProgram: machineProgramOf,
     tools: toolRuns(plate, compiled, library),
     toolpathBounds: toolpath.ok ? toolpath.bounds : null,
@@ -124,8 +170,10 @@ export function toViewerPlate(
     })),
     ...(anchors ? { anchorSetup: anchors } : {}),
     fixtures: plate.setup.fixtures,
+    screws: screwHeads(plate.setup),
     deviceId: plate.setup.deviceId,
     toolSetter: toolSetterPlacement(plate, settings),
+    pins: viewerPins(plate, compiled),
   }
   viewerPlates.set(plate, { viewerPlate, library, settings })
   return viewerPlate

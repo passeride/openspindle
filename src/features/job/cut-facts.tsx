@@ -1,4 +1,7 @@
+import { useMemo } from "react"
 import { useWorkspace } from "@/app/workspace/workspace-context"
+import { kitForPlate } from "@/domain/fixtures/catalog"
+import { laserPowerByLine } from "@/domain/laser/laser-program"
 import { lineCut } from "@/domain/tools/cut-engagement"
 import type { LineCut, LineCutKind } from "@/domain/tools/cut-engagement"
 import type { Tool } from "@/domain/tools/tool"
@@ -40,9 +43,25 @@ function toolText(
   )
 }
 
-/** The facts' values for a line, or what stands in for them before they are known. */
-function cutValues(prediction: CutPrediction | null, line: number) {
-  if (!prediction || line <= 0) return { depth: "—", width: "—", below: "—" }
+/** "Laser 10%", or "Laser off" for moves with the laser off. */
+function laserText(share: number) {
+  if (share <= 0) return "Laser off"
+  return `Laser ${Number((share * 100).toFixed(1))}%`
+}
+
+/**
+ * The facts' values for a line, or what stands in for them before they are known. A laser burns
+ * at the stock's top and removes nothing: its line shows the laser's power for its depth.
+ */
+function cutValues(
+  prediction: CutPrediction | null,
+  line: number,
+  laser: number | undefined
+) {
+  if (line <= 0) return { depth: "—", width: "—", below: "—" }
+  if (laser !== undefined)
+    return { depth: laserText(laser), width: "—", below: "—" }
+  if (!prediction) return { depth: "—", width: "—", below: "—" }
   if (prediction.status === "calculating")
     return { depth: "Calculating…", width: "Calculating…", below: "—" }
   if (prediction.status === "failed")
@@ -61,7 +80,7 @@ function cutValues(prediction: CutPrediction | null, line: number) {
 /**
  * The cut at the timeline's line: the tool in the spindle, the depth and width of cut the
  * sweep of the stock predicts for the line's moves, and how far below the stock top they
- * leave the tool's tip.
+ * leave the tool's tip; for a laser's moves, the laser's power.
  */
 export function CutFacts({
   subject,
@@ -78,7 +97,17 @@ export function CutFacts({
 }) {
   const library = useWorkspace((state) => state.tools)
   const tools = subject?.tools ?? library
-  const values = cutValues(prediction, line)
+  const program = subject?.compiled.program ?? null
+  const machineLaser = subject ? kitForPlate(subject.plate).laser : null
+  // Built once per program: the laser's power on each line that burns.
+  const laserPowers = useMemo(
+    () =>
+      program && machineLaser
+        ? laserPowerByLine(program.segments, machineLaser)
+        : null,
+    [program, machineLaser]
+  )
+  const values = cutValues(prediction, line, laserPowers?.get(line))
   const tool = subject ? toolText(subject, tools, shown) : "—"
   return (
     <HeightMapFacts

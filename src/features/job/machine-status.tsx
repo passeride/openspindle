@@ -1,7 +1,8 @@
-import { Fan, Gauge, RotateCw, Thermometer, Wind } from "lucide-react"
+import { Fan, Gauge, RotateCw, Thermometer, Wind, Zap } from "lucide-react"
 import { Card, CardContent } from "@/components/ui/card"
 import type { Telemetry } from "@/machine/contract"
 import { numberText } from "@/features/device/device-format"
+import { VacuumQuickToggle } from "./vacuum-hold-down"
 
 /** An output's power while it is on, Off while it is off, a dash while unknown. */
 function outputText(on: boolean | null, power: number | null) {
@@ -13,7 +14,7 @@ function outputText(on: boolean | null, power: number | null) {
 /**
  * The spindle's temperature and speed, the vacuum, the spindle air and the feed rate the machine
  * reports, each by its icon, over the 3D view above the work origin; a row names its reading and
- * unit on hover.
+ * unit on hover. Below them, the vacuum port's switch.
  */
 export function MachineStatusCard({
   telemetry,
@@ -36,12 +37,21 @@ export function MachineStatusCard({
             </dt>
             <dd>{numberText(telemetry.spindleTemperature, 1)}</dd>
           </div>
-          <div className="contents" title="Spindle speed, rpm">
-            <dt aria-label="Spindle speed, rpm">
-              <RotateCw size={14} />
-            </dt>
-            <dd>{numberText(telemetry.spindleRpm)}</dd>
-          </div>
+          {telemetry.laserInstalled === true ? (
+            <div className="contents" title="Laser power, %">
+              <dt aria-label="Laser power, %">
+                <Zap size={14} />
+              </dt>
+              <dd>{numberText(telemetry.laserPower)}</dd>
+            </div>
+          ) : (
+            <div className="contents" title="Spindle speed, rpm">
+              <dt aria-label="Spindle speed, rpm">
+                <RotateCw size={14} />
+              </dt>
+              <dd>{numberText(telemetry.spindleRpm)}</dd>
+            </div>
+          )}
           <div className="contents" title="Vacuum power, %">
             <dt aria-label="Vacuum power, %">
               <Fan size={14} />
@@ -63,6 +73,7 @@ export function MachineStatusCard({
             <dd>{numberText(telemetry.feed)}</dd>
           </div>
         </dl>
+        <VacuumQuickToggle on={telemetry.vacuumOn} />
       </CardContent>
     </Card>
   )

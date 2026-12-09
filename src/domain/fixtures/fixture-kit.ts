@@ -1,3 +1,4 @@
+import type { LaserMaterialSeed } from "../laser/laser-material"
 import type {
   NcWord,
   ProbeCheckBinding,
@@ -90,7 +91,116 @@ export type FacingKeepOut = {
   readonly margin: number
 }
 
+/**
+ * The locating dowel pins a machine uses to put stock back where it was, such as a PCB after
+ * solder mask or flipped for its back: what Dowel holes operations cut for them.
+ */
+export type DowelPins = {
+  /** The pins' diameter, mm: what new Dowel holes operations start with. */
+  readonly pinDiameter: number
+  /**
+   * How much wider than its pin a hole is cut, mm, for the pin to slide in snugly: a hole is the
+   * pin's diameter and this.
+   */
+  readonly holeClearance: number
+  /** How far a pin stands above the stock's top once it is in, mm. */
+  readonly pinHeight: number
+  /**
+   * How far from a standing pin the tool's edge keeps, mm, besides going over it: what new Dowel
+   * holes operations start with.
+   */
+  readonly keepOutMargin: number
+  /** How far above a pin's top a move over it stays, mm. */
+  readonly keepOutClearance: number
+  /** The narrowest cutter that cuts a hole this deep without packing chips and snapping, mm. */
+  readonly minCutterDiameter: number
+  /** How much spoilboard a hole leaves under it, mm, so the cutter never reaches what is below. */
+  readonly spoilboardFloor: number
+  /** Fixtures, by definition id, a hole may cut into besides wasteboards: an MDF bed. */
+  readonly spoilboards: readonly string[]
+  /** The cutting values new operations start with, proven on the machine. */
+  readonly cutting: {
+    /** Depth per peck of the centre plunge, mm. */
+    readonly peck: number
+    /** Depth per turn opening the hole out to its diameter, mm. */
+    readonly turnDepth: number
+    /** Plunge feed, mm/min. */
+    readonly plunge: number
+    /** Feed going round the hole, mm/min. */
+    readonly feed: number
+    readonly rpm: number
+    /** Into the spoilboard under the stock, mm. */
+    readonly spoilboardDepth: number
+  }
+}
+
+/**
+ * The laser materials (`LaserMaterial` ids among `MachineLaser.materials`) a PCB laser layer an
+ * import makes starts with: a silkscreen burnt into a side's bare laminate, one burnt into solder
+ * mask, and mask cleared off the pads. Absent, the layer keeps its own defaults.
+ */
+export type PcbLaserMaterials = {
+  readonly bareSilkscreen?: string
+  readonly maskSilkscreen?: string
+  readonly clearMask?: string
+}
+
+/**
+ * How a machine's firmware runs a laser module, as its kit has it from the firmware's source:
+ * the tool number it takes the module as, the blocks that enter and leave its laser mode, and
+ * what S means there. Laser operations write machine-neutral moves (`laserBody`) whose S is the
+ * share of full power; the kit's blocks wrap them (`laserProgram`).
+ */
+export type MachineLaser = {
+  /** The tool number the firmware holds the module as in laser mode. */
+  readonly toolNumber: number
+  /**
+   * The blocks that enter laser mode with the laser off, from milling mode: those that change
+   * to the module and apply its offset.
+   */
+  readonly begin: readonly string[]
+  /** The blocks that switch the laser off and return to milling mode. */
+  readonly end: readonly string[]
+  /** The S value of full power: a move's share of power is written as that share of it. */
+  readonly fullPower: number
+  /**
+   * The laser materials a new library starts with (`LaserMaterial`), and Add reference materials
+   * adds to one: the vendor's published settings and those found on this machine.
+   */
+  readonly materials: readonly LaserMaterialSeed[]
+  /** The materials a PCB import starts its laser layers with (`PcbLaserMaterials`). */
+  readonly pcbMaterials: PcbLaserMaterials
+}
+
+/**
+ * How a machine holds a vacuum bed's suction on from its program: the output its vacuum hose
+ * runs on, switched explicitly rather than following the spindle.
+ */
+export type VacuumHoldDownNc = {
+  /** The output's power range in percent, and what a plate holds at unless it sets another. */
+  readonly power: {
+    readonly min: number
+    readonly max: number
+    readonly default: number
+  }
+  /** The blocks that switch the output on at `power` percent, leaving any spindle-following mode first. */
+  readonly on: (power: number) => readonly string[]
+  /** The blocks that switch it off. */
+  readonly off: readonly string[]
+  /**
+   * What a block does to the held output: switches it on (holds), or off or into a mode that
+   * switches it off later (releases), with why in words; null for a block that does neither.
+   */
+  readonly read: (
+    words: readonly Pick<NcWord, "letter" | "value">[]
+  ) => { readonly holds: boolean; readonly why: string } | null
+}
+
 export abstract class FixtureKit {
+  /** Its locating dowel pins; null for a machine without. */
+  readonly dowelPins: DowelPins | null = null
+  /** How its firmware runs a laser module; null for a machine without one. */
+  readonly laser: MachineLaser | null = null
   readonly probePositioning: {
     readonly clearance: number
     readonly boundedNc: (
@@ -139,6 +249,11 @@ export abstract class FixtureKit {
   }[] = []
   /** Built-in equipment which generated facing passes must avoid, independent of fixture visibility. */
   readonly facingKeepOuts: readonly FacingKeepOut[] = []
+  /**
+   * How its program holds a vacuum bed's suction on (a fixture's `holdDown`); null for a machine
+   * whose program cannot switch it.
+   */
+  readonly vacuumHoldDown: VacuumHoldDownNc | null = null
   /** Known spindle operating range; absent for a kit that supplies no verified limits. */
   readonly spindleRange: { readonly min: number; readonly max: number } | null =
     null
@@ -176,6 +291,14 @@ export abstract class FixtureKit {
    * drags it.
    */
   abstract readonly clearanceRetract: string
+  /**
+   * The heads of the screws its fixtures are screwed down with, by fastener: how wide and how
+   * tall each stands above what it holds down. A fastener without one (a dowel pin) stands in
+   * its holes.
+   */
+  readonly screwHeads: Readonly<
+    Record<string, { readonly diameter: number; readonly height: number }>
+  > = {}
   /** Optional spindle-off approach after a generated pattern's tool change. */
   readonly patternApproach: readonly string[] = []
   /** The markers the CAM made for the machine writes in its programs; null for none. */

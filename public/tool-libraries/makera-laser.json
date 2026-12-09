@@ -1,0 +1,77 @@
+{
+  "format": "openspindle-tool-library",
+  "version": 2,
+  "units": "mm",
+  "tools": [
+    {
+      "schemaVersion": 5,
+      "id": "makera-z1-laser-module",
+      "name": "Makera Z1 Laser Module",
+      "kind": "laser",
+      "diameter": null,
+      "flutes": null,
+      "probe": null,
+      "laser": {
+        "power": 5,
+        "wavelength": 450
+      },
+      "vendor": "Makera",
+      "productId": null,
+      "productLink": "https://www.makera.com/products/makera-z1-laser-module",
+      "vendorDescription": "Makera Z1 Laser Module",
+      "material": null,
+      "grade": null,
+      "coating": null,
+      "notes": "5 W, 450 nm blue diode laser. It goes in the collet like a bit but must never turn; its cable plugs into the 3-pin socket at the top right of the spindle housing and its air tube supplies air assist. The Z1 takes it in laser mode (M321), as T8888. Makera publishes no spot size: enter it as the diameter.",
+      "image": null,
+      "model": null,
+      "geometry": {
+        "shankDiameter": null,
+        "fluteLength": null,
+        "overallLength": null,
+        "bodyLength": null,
+        "shoulderLength": null,
+        "shoulderDiameter": null,
+        "tipDiameter": null,
+        "tipLength": null,
+        "pointAngle": null,
+        "taperAngle": null,
+        "cornerRadius": null,
+        "assemblyGaugeLength": null,
+        "numberOfTeeth": null,
+        "threadPitchMin": null,
+        "threadPitchMax": null,
+        "threadProfileAngle": null,
+        "handedness": null,
+        "maxDiameter": null,
+        "upperRadius": null,
+        "taperedTip": null,
+        "threadTip": null,
+        "coolantThrough": null
+      },
+      "holder": null,
+      "shaft": {
+        "segments": []
+      },
+      "presets": [],
+      "postProcess": {
+        "number": 8888,
+        "diameterOffset": null,
+        "lengthOffset": null,
+        "turret": null,
+        "manualToolChange": null,
+        "breakControl": null,
+        "liveTool": null,
+        "comment": null
+      },
+      "source": {
+        "format": "native",
+        "fileName": null,
+        "unit": null,
+        "raw": {
+          "builtinId": "makera-z1-laser-module"
+        }
+      }
+    }
+  ]
+}

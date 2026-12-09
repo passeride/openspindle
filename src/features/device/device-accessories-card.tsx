@@ -25,6 +25,7 @@ import { DeviceCameraVideoField } from "./device-camera-video-field"
 import { WorkLightBrightnessFields } from "./work-light-brightness-fields"
 import { DeviceVacuumPowerField } from "./device-vacuum-power-field"
 import { MachineLightTimerField } from "./machine-light-timer-field"
+import { useHoldDownGuard } from "@/features/job/vacuum-hold-down"
 
 function OutputControl({
   label,
@@ -83,6 +84,8 @@ export function DeviceAccessoriesCard({
   const { connection, features } = useMachineSnapshot()
   const busy = pending || light.pending
   const lightAction = telemetry?.lightOn === true ? "light" : "lightBrightness"
+  // Asks before the vacuum or Follow spindle releases a board a vacuum bed holds.
+  const vacuum = useHoldDownGuard(execute)
   return (
     <ControlCard title="Accessories" icon={<Power size={16} />}>
       <FieldGroup className="grid gap-4 sm:grid-cols-2">
@@ -98,7 +101,7 @@ export function DeviceAccessoriesCard({
           icon={<RotateCw size={19} />}
           value={telemetry?.vacuumAuto}
           disabled={busy || reason("vacuumAuto") !== null}
-          onChange={(enabled) => execute({ type: "vacuumAuto", enabled })}
+          onChange={(enabled) => vacuum.send({ type: "vacuumAuto", enabled })}
         />
       </FieldGroup>
       <FieldSet>
@@ -136,9 +139,10 @@ export function DeviceAccessoriesCard({
             description="External extractor"
             value={telemetry?.vacuumOn}
             disabled={busy || reason("vacuum") !== null}
-            onChange={(enabled) => execute({ type: "vacuum", enabled })}
+            onChange={(enabled) => vacuum.send({ type: "vacuum", enabled })}
           />
           <DeviceVacuumPowerField pending={busy} />
+          {vacuum.dialog}
         </FieldGroup>
       </FieldSet>
       <SpindleFanField

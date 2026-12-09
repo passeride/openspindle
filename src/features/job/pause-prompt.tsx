@@ -1,6 +1,7 @@
 import { JobProgressDetails } from "./job-details"
 import type { JobViewOf } from "./job-view"
 import { StageCard } from "./stage-card"
+import { HoldDownReminder } from "./vacuum-hold-down"
 
 type PauseView = JobViewOf<
   "paused-before-operation" | "paused-program" | "held"
@@ -16,6 +17,12 @@ function programPauseDescription(view: JobViewOf<"paused-program">): string {
 function pauseText(view: PauseView): { title: string; description: string } {
   switch (view.kind) {
     case "paused-before-operation":
+      if (view.point.reason === "install-pins")
+        return {
+          title: "Install the dowel pins",
+          description:
+            "The dowel holes are cut. Put the pins in them, through the board into the spoilboard, then Continue.",
+        }
       return {
         title: view.operation
           ? `Paused before ${view.operation.name}`
@@ -42,6 +49,7 @@ export function PausePrompt({ view }: { view: PauseView }) {
   const { title, description } = pauseText(view)
   return (
     <StageCard title={title} description={description}>
+      <HoldDownReminder />
       <JobProgressDetails job={view.job} subject={view.session} />
     </StageCard>
   )

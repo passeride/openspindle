@@ -146,11 +146,18 @@ export function GamepadStepControls({
           halts and disarms. Disarm to use other machine controls.
         </FieldDescription>
       )}
-      <FieldDescription>
-        Hold X and wait for motion to stop: D-pad up/down changes target RPM by
-        1,000; A starts, Y stops the spindle. Centre both sticks and release LB
-        before starting. Disarming stops motion and spindle.
-      </FieldDescription>
+      {snapshot.telemetry?.laserInstalled === true ? (
+        <FieldDescription>
+          The laser module is installed — the spindle can&apos;t run, so A
+          starts nothing. Disarming stops motion.
+        </FieldDescription>
+      ) : (
+        <FieldDescription>
+          Hold X and wait for motion to stop: D-pad up/down changes target RPM
+          by 1,000; A starts, Y stops the spindle. Centre both sticks and
+          release LB before starting. Disarming stops motion and spindle.
+        </FieldDescription>
+      )}
       {!simulator && (
         <FieldDescription>
           Stock Z1 uses finite Step jogging with the spindle stopped. A step

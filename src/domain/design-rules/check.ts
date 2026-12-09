@@ -1,6 +1,9 @@
 import { readNcBlock, ruleSetting, runRules } from "@/machine/contract"
 import type { RuleSettings } from "@/machine/contract"
 import { parseGCode } from "@/domain/nc/gcode"
+import { inStockFrame, turnsRotary } from "@/domain/nc/rotary"
+import type { RotaryAxis } from "@/domain/nc/rotary"
+import { workRotaryAxis } from "@/domain/plate/workholding"
 import { firmwareSetup } from "../firmware/firmware-setup"
 import type { GCodeSegment, Point3 } from "@/domain/nc/gcode"
 import { linesText, programLines } from "@/domain/nc/program-lines"
@@ -20,16 +23,22 @@ import type { FixtureKit } from "../fixtures/fixture-kit"
 import { entersSetterClearance } from "../fixtures/makera-z1/setter-clearance"
 import { toolSetterClearance } from "../fixtures/makera-z1/design-rules"
 import { toolSetterPlacement } from "../fixtures/makera-z1/tool-setter-placement"
+import { setupOverlaps } from "../fixtures/solids"
+import { stockPlacementViolations } from "./stock-placement-rules"
 import { keptNcContext, kindOf } from "../operations/kinds"
 import type { Operation } from "../operations/operation"
 import { ownLine } from "../operations/toolpath-parts"
 import type { Plate } from "../plate/plate"
 import { capitalize } from "../primitives"
+import { PCB_SIDE_RULES } from "../pcb/rules"
+import { failureDiagnostic } from "../rules/diagnostics"
 import { rulesOf } from "../rules/rules"
 import { programSubject } from "../rules/stages"
 import type { MoveSubject, StageFailure } from "../rules/stages"
 import { isProbeSlot } from "../tools/tool-table"
-import { EPSILON, maxDepthUnderStock } from "./move-rules"
+import { EPSILON, cutsInWorkArea, maxDepthUnderStock } from "./move-rules"
+import { setupOverlap } from "./setup-rules"
+import { workholdingFindings } from "./workholding-check"
 import {
   FRESH_START,
   IGNORE,
@@ -125,6 +134,37 @@ function toolRadii(plate: Plate, library: readonly Tool[]) {
   return (number: number) => radii.get(number) ?? radii.get(null) ?? 0
 }
 
+/**
+ * Where the plate's tools have shanks wider than their cutting ends, by their table numbers: how
+ * far above the tip the shank starts (the shoulder, else the flutes' end) and its radius.
+ */
+function toolShanks(plate: Plate, library: readonly Tool[]) {
+  const shanks = new Map<number | null, { from: number; radius: number }>()
+  for (const entry of plate.tools) {
+    const tool = library.find((item) => item.id === entry.toolId)
+    const geometry = tool?.geometry
+    const diameter = geometry?.shankDiameter
+    const from = geometry?.shoulderLength ?? geometry?.fluteLength
+    if (!tool?.diameter || !diameter || !from) continue
+    if (diameter <= tool.diameter) continue
+    shanks.set(entry.number, { from, radius: diameter / 2 })
+  }
+  return (number: number) => shanks.get(number) ?? shanks.get(null) ?? null
+}
+
+/** The compiled program as its machine's firmware runs it, its routines' moves among its own. */
+function placedProgram(plate: Plate, compiled: CompiledPlate) {
+  const kit = kitForPlate(plate)
+  const { program } = compiled
+  return kit.firmware
+    ? parseGCode(
+        program.source,
+        program.name,
+        kit.firmware.preview(firmwareSetup(plate, kit))
+      )
+    : program
+}
+
 function toolSetterViolation(
   plate: Plate,
   compiled: CompiledPlate,
@@ -141,15 +181,7 @@ function toolSetterViolation(
   const bottom = center[2] - plate.setup.workOrigin[2]
   const top = bottom + height
   const radii = toolRadii(plate, library)
-  const kit = kitForPlate(plate)
-  const { program } = compiled
-  const placed = kit.firmware
-    ? parseGCode(
-        program.source,
-        program.name,
-        kit.firmware.preview(firmwareSetup(plate, kit))
-      )
-    : program
+  const placed = placedProgram(plate, compiled)
   const hits = placed.segments.filter((segment) =>
     entersSetterClearance(
       segment,
@@ -194,6 +226,144 @@ function toolSetterViolation(
 }
 
 /**
+ * The cutting moves that reach outside the work area of the plate's machine (`FixtureKit.workArea`
+ * from `workAreaOrigin`, in bed coordinates), with the work origin placing the program on the bed.
+ * The tool's centre is tested: the work area is where the machine takes it. Rapids are left out,
+ * as a program may park the tool where it does not cut.
+ */
+function workAreaViolation(
+  plate: Plate,
+  compiled: CompiledPlate,
+  settings: RuleSettings
+): DesignRuleViolation | null {
+  const setting = ruleSetting(cutsInWorkArea, settings)
+  if (setting.severity === "ignore") return null
+  const kit = kitForPlate(plate)
+  const [ox, oy] = plate.setup.workOrigin
+  const [ax, ay] = kit.workAreaOrigin
+  const [width, depth] = kit.workArea
+  const outside = ([x, y]: Point3) =>
+    x + ox < ax - EPSILON ||
+    x + ox > ax + width + EPSILON ||
+    y + oy < ay - EPSILON ||
+    y + oy > ay + depth + EPSILON
+  const hits = placedProgram(plate, compiled).segments.filter(
+    (segment) =>
+      cutting(segment) && (outside(segment.start) || outside(segment.end))
+  )
+  if (!hits.length) return null
+  const lines = [...new Set(hits.map((segment) => segment.line))].sort(
+    (a, b) => a - b
+  )
+  const ranges = coarsen(
+    lines.map((line): ProgramLines => ({ start: line, end: line })),
+    SHOWN_RANGES
+  )
+  const report = setting.severity === "error" ? error : warning
+  const first = hits[0]
+  const top = plate.setup.workOrigin[2]
+  return {
+    ...report(
+      ruleCode(cutsInWorkArea.id),
+      `Line ${first.line} cuts outside the machine's ${width} × ${depth} mm work area.`,
+      {
+        subject: PLATE_SUBJECT,
+        line: first.line,
+        lines: ranges,
+        places: [
+          {
+            kind: "area",
+            min: [ax, ay, top],
+            max: [ax + width, ay + depth, top],
+          },
+        ],
+      }
+    ),
+    rule: cutsInWorkArea.id,
+    label: cutsInWorkArea.label,
+    suggestion:
+      "Move the work origin or the toolpath so the cuts stay within the work area.",
+    lineCount: lines.length,
+    lines: ranges,
+  }
+}
+
+/**
+ * Where the plate's fixtures, its bed among them, and its stock take up the same space: one
+ * violation for each pair, marked by the box they share. They hold no program lines.
+ */
+function overlapViolations(
+  plate: Plate,
+  settings: RuleSettings
+): DesignRuleViolation[] {
+  const setting = ruleSetting(setupOverlap, settings)
+  if (setting.severity === "ignore") return []
+  const report = setting.severity === "error" ? error : warning
+  const { fixtures, stock, stockAnchor } = plate.setup
+  return setupOverlaps(fixtures, { stock, anchor: stockAnchor }).map(
+    ({ first, second, min, max }): DesignRuleViolation => ({
+      ...report(
+        ruleCode(setupOverlap.id),
+        `${first} and ${second} take up the same space.`,
+        {
+          subject: PLATE_SUBJECT,
+          places: [{ kind: "area", min, max }],
+        }
+      ),
+      rule: setupOverlap.id,
+      label: setupOverlap.label,
+      suggestion:
+        "Move one of them, or turn off the one that is not on the machine.",
+      lineCount: 0,
+      lines: [],
+    })
+  )
+}
+
+/**
+ * How the plate's stock is held, against the workholding rules (`workholdingFindings`): each
+ * finding a violation, with its program lines where it is about moves.
+ */
+function workholdingViolations(
+  plate: Plate,
+  compiled: CompiledPlate,
+  settings: RuleSettings,
+  library: readonly Tool[]
+): DesignRuleViolation[] {
+  const moves =
+    compiled.mode === "empty"
+      ? null
+      : {
+          segments: placedProgram(plate, compiled).segments,
+          origin: plate.setup.workOrigin,
+          radius: toolRadii(plate, library),
+          shank: toolShanks(plate, library),
+        }
+  return workholdingFindings(plate, settings, moves).map(
+    ({ rule, message, suggestion, place, lines }): DesignRuleViolation => {
+      const report =
+        ruleSetting(rule, settings).severity === "error" ? error : warning
+      const ranges = coarsen(
+        lines.map((line): ProgramLines => ({ start: line, end: line })),
+        SHOWN_RANGES
+      )
+      return {
+        ...report(ruleCode(rule.id), message, {
+          subject: PLATE_SUBJECT,
+          ...(lines.length ? { line: lines[0], lines: ranges } : {}),
+          places: [place],
+        }),
+        rule: rule.id,
+        label: rule.label,
+        suggestion,
+        lineCount: lines.length,
+        lines: ranges,
+      }
+    }
+  )
+}
+
+/**
  * Lines that move Z alone in machine coordinates (`G53 G0 Z…`): lifts to the machine's
  * clearance, which the program's work coordinates cannot follow.
  */
@@ -235,6 +405,78 @@ function lowestOver(
   return Math.min(z(from), z(to))
 }
 
+/** The stock's section across the rotation axis, turned by `degrees`: its corners in Y and Z. */
+function turnedSection(
+  region: Region,
+  bottom: number,
+  degrees: number,
+  axis: RotaryAxis
+) {
+  const radians = (degrees * Math.PI) / 180
+  const cos = Math.cos(radians)
+  const sin = Math.sin(radians)
+  return [
+    [region.min[1], bottom],
+    [region.max[1], bottom],
+    [region.max[1], region.top],
+    [region.min[1], region.top],
+  ].map(([y, z]) => {
+    const dy = y - axis.y
+    const dz = z - axis.z
+    return [axis.y + dy * cos - dz * sin, axis.z + dy * sin + dz * cos] as const
+  })
+}
+
+/** The highest and lowest the turned section reaches between two Ys; null when it is not there. */
+function sectionSpan(
+  section: ReturnType<typeof turnedSection>,
+  low: number,
+  high: number
+): { top: number; bottom: number } | null {
+  const heights: number[] = []
+  section.forEach(([y, z], index) => {
+    if (y >= low && y <= high) heights.push(z)
+    const [y2, z2] = section[(index + 1) % section.length]
+    for (const at of [low, high]) {
+      if ((y - at) * (y2 - at) >= 0 || y === y2) continue
+      heights.push(z + ((z2 - z) * (at - y)) / (y2 - y))
+    }
+  })
+  if (!heights.length) return null
+  return { top: Math.max(...heights), bottom: Math.min(...heights) }
+}
+
+/**
+ * How deep a move on a 4th axis reaches into the stock at either end, each at its angle: from
+ * the turned stock's top over the tool, widened by its radius, and below its bottom there.
+ */
+function rotaryDepths(
+  start: Point3,
+  end: Point3,
+  angles: readonly [number, number],
+  region: Region,
+  axis: RotaryAxis,
+  margin: number
+): { over: boolean; depth: number; under: number } {
+  let over = false
+  let depth = -Infinity
+  let under = -Infinity
+  ;[start, end].forEach((point, index) => {
+    if (point[0] < region.min[0] - margin || point[0] > region.max[0] + margin)
+      return
+    const span = sectionSpan(
+      turnedSection(region, region.bottom ?? region.top, angles[index], axis),
+      point[1] - margin,
+      point[1] + margin
+    )
+    if (!span || point[2] >= span.top - EPSILON) return
+    over = true
+    depth = Math.max(depth, span.top - point[2])
+    under = Math.max(under, span.bottom - point[2])
+  })
+  return { over, depth, under }
+}
+
 /**
  * The moves of a plate's compiled program that reach below the region's top over its footprint,
  * widened by the tool's radius where its side reaches, as the move rules test them. Moves straight
@@ -244,7 +486,9 @@ function lowestOver(
 function* moveSubjects(
   compiled: CompiledPlate,
   region: Region,
-  radius: (tool: number) => number
+  radius: (tool: number) => number,
+  axis: RotaryAxis | null,
+  allowances: ReadonlyMap<string, number>
 ): Generator<MoveSubject> {
   const { spans } = compiled
   let spanIndex = 0
@@ -274,25 +518,60 @@ function* moveSubjects(
       z0 = region.top + CLEARANCE
     }
     const travel = Math.hypot(x1 - x0, y1 - y0)
+    const turning = !!segment.a && segment.a[0] !== segment.a[1]
     // Straight up leaves through what the tool has cut: a retract cuts nothing.
-    if (travel < EPSILON && z1 > z0) continue
-    const lowest = lowestOver(
-      [x0, y0, z0],
-      segment.end,
-      region,
-      radius(segment.tool)
-    )
+    if (travel < EPSILON && z1 > z0 && !turning) continue
+    const reach = radius(segment.tool)
+    // On a 4th axis, the stock turns under the tool: depths are measured down from its turned
+    // surface, at both ends of the move (a few degrees apart at most).
+    const depths =
+      axis && segment.a && region.bottom !== null
+        ? rotaryDepths(
+            [x0, y0, z0],
+            segment.end,
+            segment.a,
+            region,
+            axis,
+            reach
+          )
+        : null
+    let lowest: number | null = null
+    if (depths) {
+      if (!depths.over) continue
+      lowest = region.top - depths.depth
+    } else lowest = lowestOver([x0, y0, z0], segment.end, region, reach)
     if (lowest === null || lowest >= region.top - EPSILON) continue
+    const operationId = operationAt(segment.line)
     yield {
       segment,
-      operationId: operationAt(segment.line),
+      operationId,
       cutting: cutting(segment),
+      // The feed times the share of it that goes down: a straight plunge's share is exactly 1.
       plungeRate:
-        z1 < z0 ? (segment.feed * (z0 - z1)) / Math.hypot(travel, z1 - z0) : 0,
-      depth: region.top - lowest,
-      under: region.bottom === null ? null : region.bottom - lowest,
+        z1 < z0 ? segment.feed * ((z0 - z1) / Math.hypot(travel, z1 - z0)) : 0,
+      depth: depths ? depths.depth : region.top - lowest,
+      under: depths
+        ? depths.under
+        : region.bottom === null
+          ? null
+          : region.bottom - lowest,
+      allowance: (operationId && allowances.get(operationId)) || 0,
     }
   }
+}
+
+/**
+ * How far below the stock each operation is meant to cut, by its id: a dowel hole operation's
+ * depth into the spoilboard, which its own checks bound by the spoilboard's thickness.
+ */
+function spoilboardAllowances(plate: Plate): Map<string, number> {
+  return new Map(
+    plate.operations.flatMap(({ id, source }) =>
+      source.kind === "dowel-holes"
+        ? [[id, source.params.spoilboardDepth] as const]
+        : []
+    )
+  )
 }
 
 /** Ranges merged across their smallest gaps until at most `limit` remain. */
@@ -533,6 +812,43 @@ function programViolations(
 }
 
 /**
+ * What the checks of a plate's PCB as a whole (`PCB_SIDE_RULES`) find, as violations: also shown
+ * with the operations they are about, they are design problems of the plate, not of one program.
+ */
+function boardViolations(
+  plate: Plate,
+  compiled: CompiledPlate,
+  settings: RuleSettings,
+  library: readonly Tool[]
+): DesignRuleViolation[] {
+  const kit = kitForPlate(plate)
+  const subjects = plate.operations.map((operation) => ({
+    operation,
+    plate,
+    kit,
+    compiled,
+    tools: library,
+  }))
+  return runRules(PCB_SIDE_RULES, subjects, {
+    settings,
+    machine: kit.id,
+  }).map((failure) => {
+    const diagnostic = failureDiagnostic(
+      failure,
+      operationSubject(failure.first.operation.id)
+    )
+    return {
+      ...diagnostic,
+      rule: failure.rule.id,
+      label: failure.rule.label,
+      suggestion: diagnostic.advice ?? IGNORE.label,
+      lineCount: 0,
+      lines: [],
+    }
+  })
+}
+
+/**
  * Checks a plate's compiled program against the move rules and its machine's program rules, as a
  * project's settings report them: each rule its moves break, per operation, with how often and
  * where, and each program rule the operations' own NC breaks, even an operation the program
@@ -567,8 +883,20 @@ export function checkDesignRules(
           (order.get(diagnosticOperation(b)) ?? -1) ||
         ruleOrder.indexOf(a.rule) - ruleOrder.indexOf(b.rule)
     )
-  const programs = programViolations(plate, compiled, settings)
+  const programs = [
+    ...overlapViolations(plate, settings),
+    ...workholdingViolations(plate, compiled, settings, library),
+    ...programViolations(plate, compiled, settings),
+    // The board's own problems (holes or outline off its copper's side), whatever the moves.
+    ...boardViolations(plate, compiled, settings, library),
+  ]
   const setter = toolSetterViolation(plate, compiled, settings, library)
+  const workArea = workAreaViolation(plate, compiled, settings)
+  const whole = [setter, workArea].filter(
+    (violation): violation is DesignRuleViolation => violation !== null
+  )
+  // The setup's own problems (stock over the tool setter, off the vacuum bed), whatever the moves.
+  whole.push(...stockPlacementViolations(plate, settings))
   const checked = new Set(
     compiled.spans
       .filter((span) => span.bodyStartLine <= span.endLine)
@@ -582,15 +910,23 @@ export function checkDesignRules(
   if (compiled.mode === "empty") {
     notes.push("No moves are checked: the plate has no program.")
     return {
-      violations: sorted(setter ? [...programs, setter] : programs),
+      violations: sorted([...programs, ...whole]),
       notes,
     }
   }
-  const region = stockRegion(plate, segments)
+  const rotary = workRotaryAxis(plate.setup)
+  if (turnsRotary(compiled.program) && !rotary)
+    notes.push(
+      "Moves that turn the 4th axis are checked as if the stock did not turn: the plate has no 4th axis along X."
+    )
+  const region = stockRegion(
+    plate,
+    rotary ? inStockFrame(compiled.program, rotary).segments : segments
+  )
   if (!region) {
     notes.push("No moves are checked: the plate has no stock and nothing cuts.")
     return {
-      violations: sorted(setter ? [...programs, setter] : programs),
+      violations: sorted([...programs, ...whole]),
       notes,
     }
   }
@@ -604,7 +940,13 @@ export function checkDesignRules(
 
   const failures = runRules(
     rulesOf("move"),
-    moveSubjects(compiled, region, toolRadii(plate, library)),
+    moveSubjects(
+      compiled,
+      region,
+      toolRadii(plate, library),
+      rotary,
+      spoilboardAllowances(plate)
+    ),
     {
       settings,
       group: (move) => move.operationId ?? "",
@@ -647,7 +989,7 @@ export function checkDesignRules(
     }
   })
   return {
-    violations: sorted([...moves, ...programs, ...(setter ? [setter] : [])]),
+    violations: sorted([...moves, ...programs, ...whole]),
     notes,
   }
 }

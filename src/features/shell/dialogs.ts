@@ -31,10 +31,14 @@ export type WorkspaceDialog =
   /** The Models library; closing it goes back to the dialog it opened from. */
   | { readonly kind: "history" }
   | { readonly kind: "shared-tools" }
+  /** The laser material library; closing it goes back to the dialog it opened from. */
+  | { readonly kind: "laser-materials"; readonly back?: WorkspaceDialog }
   | { readonly kind: "reference"; readonly plateId: string }
   | { readonly kind: "models"; readonly back?: WorkspaceDialog }
   | { readonly kind: "height-map" }
   | { readonly kind: "set-origin" }
+  /** Going to entered coordinates or a point of a plate. */
+  | { readonly kind: "go-to" }
   | { readonly kind: "fusion" }
   | {
       readonly kind: "fusion-pairing"
@@ -97,6 +101,7 @@ export function isGuideDialog(dialog: WorkspaceDialog | null): boolean {
     "anchor-calibration",
     "z-probe",
     "point-actions",
+    "go-to",
     "probe-diameter-calibration",
     "guided-setup",
     "facing",
