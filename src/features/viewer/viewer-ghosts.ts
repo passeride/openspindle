@@ -30,6 +30,20 @@ function wholeProgram(operation: Operation): GCodeProgram | null {
   return program
 }
 
+/**
+ * An operation's own program in its work coordinates, with every part, suppressed or not: its PCB
+ * file's whole program, else as it compiles on the plate.
+ */
+export function operationProgram(
+  plate: Plate,
+  operation: Operation,
+  tools: readonly Tool[]
+): GCodeProgram {
+  return (
+    wholeProgram(operation) ?? compileOperation(plate, operation, tools).program
+  )
+}
+
 /** The parts an operation leaves out of its toolpath, drawn faint; null for none. */
 function partGhost(plate: Plate, operation: Operation): ViewerGhost | null {
   if (!operation.suppressedParts?.length) return null
@@ -63,9 +77,7 @@ export function plateGhosts(
       return parts ? [parts] : []
     }
     // Every part of it, so its paths' lines are those of its own program.
-    const program =
-      wholeProgram(operation) ??
-      compileOperation(plate, operation, tools).program
+    const program = operationProgram(plate, operation, tools)
     return [
       { operationId: operation.id, program: machineProgram(plate, program) },
     ]

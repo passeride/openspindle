@@ -16,7 +16,8 @@ import type { PlateEnvelope } from "@/formats/plate-envelope"
 
 /**
  * The plate's compiled NC with its setup and editable operations embedded as leading comments.
- * The NC body is exactly what Run would send; the comments never execute.
+ * The NC body is what Run would send, except what only Run's tool reset makes redundant, which it
+ * keeps for a run elsewhere (`CompileOptions.exported`); the comments never execute.
  *
  * `tools` is the library the plate's table refers to. `diagnostics` are the plate's
  * `plateDiagnostics`, the list that blocks Run: any error in it refuses the export too. Checks
@@ -29,7 +30,8 @@ export function exportPlateProgram(
 ): Result<string> {
   const problem = blocking(diagnostics).at(0)
   if (problem) return fail(problem.message)
-  const compiled = compilePlate(plate, tools)
+  // Run elsewhere, it keeps what only Run's tool reset makes redundant.
+  const compiled = compilePlate(plate, tools, { exported: true })
   if (compiled.mode === "empty")
     return fail("The plate has no program to export.")
   const body = compiled.program.source

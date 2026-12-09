@@ -8,6 +8,10 @@ import {
   operationSubject,
 } from "@/domain/diagnostics"
 import type { Diagnostic, QuickFix, Severity } from "@/domain/diagnostics"
+import type { Operation } from "@/domain/operations/operation"
+import { operationPhase } from "@/domain/operations/kinds"
+import { operationLabel } from "@/domain/operations/operation-label"
+import { plateHoldDown } from "@/domain/plate/hold-down"
 import type { Plate } from "@/domain/plate/plate"
 import { PLATE_CHAIN } from "@/domain/plate/run-rules"
 import { plural } from "@/domain/primitives"
@@ -30,6 +34,25 @@ export type RunFix =
   | { readonly kind: "read-anchors"; readonly label: string }
   /** Opens the height map the machine applies, with its work Z. */
   | { readonly kind: "height-map"; readonly label: string }
+  /** A change to the plate a diagnostic offers, made as Prepare makes it (`useQuickFix`). */
+  | {
+      readonly kind: "quick-fix"
+      readonly label: string
+      readonly plateId: string
+      readonly fix: QuickFix
+    }
+  /** Includes every operation of the plate that is not suppressed in Run again. */
+  | {
+      readonly kind: "run-all"
+      readonly label: string
+      readonly plateId: string
+    }
+  /** Confirms the vacuum bed is set up as the check lists, for this plate's next Run. */
+  | {
+      readonly kind: "confirm-hold-down"
+      readonly label: string
+      readonly plateId: string
+    }
   /** Checks the plate's design rules in Prepare, which shows what the check finds. */
   | {
       readonly kind: "design-rules"
@@ -60,7 +83,12 @@ export type RunCheckResult = {
 
 /** Everything the checks read: the plate to run and the machine that would run it. */
 export type RunContext = {
+  /** The plate as Run machines it (`runPlate`): without what it suppresses or Run skips. */
   readonly plate: Plate | null
+  /** The operations the plate machines that Run leaves out, in the plate's order. */
+  readonly skipped: readonly Operation[]
+  /** The plate's suppressed operations, which it never machines, in its order. */
+  readonly suppressed: readonly Operation[]
   readonly compiled: CompiledPlate | null
   /** `plateDiagnostics` of the plate: everything that blocks or qualifies Run. */
   readonly diagnostics: readonly Diagnostic[]
@@ -73,12 +101,18 @@ export type RunContext = {
   readonly designRules: DesignRuleCheck | null
   readonly snapshot: MachineSnapshot
   readonly check: ProgramCheck
+  /** The user confirmed the plate's vacuum bed setup for this Run. */
+  readonly holdDownConfirmed: boolean
+  /** The last job this window ran on the connected device was on a vacuum bed. */
+  readonly lastRunOnVacuumBed: boolean
 }
 
 /** One row of the Run checklist: a named condition of Run, as it shows for the context. */
 export type RunCheckRow = {
   readonly id: string
   readonly label: string
+  /** Whether it is a condition of Run for the context; always without. */
+  readonly applies?: (context: RunContext) => boolean
   readonly show: (context: RunContext) => RunCheckResult
 }
 
@@ -104,8 +138,14 @@ const OPEN_PREPARE: RunFix = {
   search: {},
 }
 
-/** Diagnostic quick fixes lead to Prepare, except machine actions, which run here. */
-export function fixFor(diagnostic: Diagnostic): RunFix {
+/**
+ * Diagnostic quick fixes lead to Prepare, except machine actions, which run here, and changes to
+ * the plate (`plateId`), which are made from here and show the change in Prepare.
+ */
+export function fixFor(
+  diagnostic: Diagnostic,
+  plateId: string | null = null
+): RunFix {
   const fix = diagnostic.fix
   const operation = diagnosticOperation(diagnostic)
   if (!fix)
@@ -124,17 +164,32 @@ export function fixFor(diagnostic: Diagnostic): RunFix {
       return { kind: "read-anchors", label }
     case "show-height-map":
       return { kind: "height-map", label }
+    case "fit-grid":
+    case "center-touch-off":
     case "resolve-rule":
       return {
         kind: "prepare",
         label: "Open operation",
         search: { operation: fix.operationId },
       }
+    case "pcb-side":
+      return plateId
+        ? { kind: "quick-fix", label, plateId, fix }
+        : {
+            kind: "prepare",
+            label: "Open operation",
+            search: { operation: fix.operationId },
+          }
+    case "add-height-map":
+      return plateId ? { kind: "quick-fix", label, plateId, fix } : OPEN_PREPARE
   }
 }
 
 const OPERATION_FIXES: ReadonlySet<QuickFix["kind"]> = new Set([
   "edit-operation",
+  "pcb-side",
+  "fit-grid",
+  "center-touch-off",
 ])
 
 const isToolDiagnostic = (diagnostic: Diagnostic) =>
@@ -149,14 +204,17 @@ const summary = (diagnostic: Diagnostic, count: number) =>
   count > 1 ? `${diagnostic.message} (+${count - 1} more)` : diagnostic.message
 
 /** Errors fail the check; warnings pass with a note. */
-function diagnosticsResult(diagnostics: readonly Diagnostic[]): RunCheckResult {
+function diagnosticsResult(
+  diagnostics: readonly Diagnostic[],
+  plateId: string | null = null
+): RunCheckResult {
   const errors = blocking(diagnostics)
   const error = errors.at(0)
-  if (error) return fail(summary(error, errors.length), fixFor(error))
+  if (error) return fail(summary(error, errors.length), fixFor(error, plateId))
   const warning = diagnostics.at(0)
   return warning
     ? {
-        ...pass(summary(warning, diagnostics.length), fixFor(warning)),
+        ...pass(summary(warning, diagnostics.length), fixFor(warning, plateId)),
         warning: true,
       }
     : pass()
@@ -197,11 +255,57 @@ export const deviceConnected: RunCheckRow = {
 export const plateCompiles: RunCheckRow = {
   id: "program",
   label: "Plate compiles",
-  show: ({ runFailures, diagnostics }) => {
+  show: ({ plate, runFailures, diagnostics }) => {
     const failure = runFailures.find(({ rule }) => rule.chain === PLATE_CHAIN)
     if (failure)
       return fail(failure.rule.explain(failure).problem, OPEN_PREPARE)
-    return diagnosticsResult(diagnostics.filter(isProgramDiagnostic))
+    return diagnosticsResult(
+      diagnostics.filter(isProgramDiagnostic),
+      plate?.id ?? null
+    )
+  },
+}
+
+const names = (operations: readonly Operation[]) =>
+  operations.map(operationLabel).join(", ")
+
+/**
+ * Which operations Run includes: all the plate machines, or a choice that leaves some out. A
+ * choice passes with a warning that names what it leaves out, and setup it skips, such as
+ * probing work Z or a height map: the machine keeps what earlier probing left.
+ */
+export const operationsChosen: RunCheckRow = {
+  id: "selection",
+  label: "Operations in this Run",
+  show: ({ plate, skipped, suppressed }) => {
+    if (!plate) return pending("Waits for a plate.")
+    const runs = plate.operations.length
+    const total = runs + skipped.length + suppressed.length
+    const off = suppressed.length
+      ? `Suppressed, so never run: ${names(suppressed)}.`
+      : null
+    if (!skipped.length)
+      return pass(
+        [`Runs ${runs} of ${total} operations.`, off]
+          .filter((sentence) => sentence !== null)
+          .join(" ")
+      )
+    const setup = skipped.filter(
+      (operation) => operationPhase(operation) === "setup"
+    )
+    const reason = [
+      `Runs ${runs} of ${total} operations; leaves out ${names(skipped)}.`,
+      off,
+      setup.length
+        ? `Skips setup (${names(setup)}): work Z and any height map stay as the machine has them from earlier.`
+        : null,
+    ]
+      .filter((sentence) => sentence !== null)
+      .join(" ")
+    return {
+      ...pass(reason, { kind: "run-all", label: "Run all", plateId: plate.id }),
+      warning: true,
+    }
   },
 }
 
@@ -210,7 +314,7 @@ export const toolsAssigned: RunCheckRow = {
   label: "Tools assigned",
   show: ({ plate, diagnostics }) =>
     plate
-      ? diagnosticsResult(diagnostics.filter(isToolDiagnostic))
+      ? diagnosticsResult(diagnostics.filter(isToolDiagnostic), plate.id)
       : pending("Waits for a plate."),
 }
 
@@ -219,7 +323,7 @@ export const operationsCurrent: RunCheckRow = {
   label: "Operations up to date",
   show: ({ plate, diagnostics }) =>
     plate
-      ? diagnosticsResult(diagnostics.filter(isOperationDiagnostic))
+      ? diagnosticsResult(diagnostics.filter(isOperationDiagnostic), plate.id)
       : pending("Waits for a plate."),
 }
 
@@ -284,7 +388,8 @@ export const matchesMachine: RunCheckRow = {
     return diagnosticsResult(
       runFailures
         .filter(({ rule }) => rule.chain !== PLATE_CHAIN)
-        .map(runDiagnostic)
+        .map(runDiagnostic),
+      plate.id
     )
   },
 }
@@ -333,14 +438,53 @@ export const machineReady: RunCheckRow = {
   },
 }
 
+/** The vacuum hoses on the back of the Z1 or any machine a vacuum bed's suction runs on. */
+const REVERSE_HOSES =
+  "Reverse the vacuum hoses on the back of the machine (bed suction, not extraction)."
+const NO_EXTRACTION =
+  "Dust extraction is off while the hoses are reversed — clear chips."
+
+/**
+ * A plate on a vacuum bed: the hoses reversed and the vacuum ready, which the user confirms
+ * for each Run. A plate on none, after a job on the vacuum bed: the hoses back for extraction.
+ */
+export const vacuumBedReady: RunCheckRow = {
+  id: "vacuum-bed",
+  label: "Vacuum bed ready",
+  applies: ({ plate, lastRunOnVacuumBed }) =>
+    !!plate && (lastRunOnVacuumBed || plateHoldDown(plate.setup) !== null),
+  show: ({ plate, holdDownConfirmed }) => {
+    const holdDown = plate && plateHoldDown(plate.setup)
+    if (!plate || !holdDown)
+      return {
+        ...pass(
+          "The last job on this device was on the vacuum bed: put the vacuum hoses on the back of the machine back for dust extraction."
+        ),
+        warning: true,
+      }
+    const vacuum = holdDown.nc
+      ? "Leave the vacuum's own switch on Auto (port control) or On — switching it off at the vacuum releases the board. The program switches the vacuum port on before the first cut and keeps it on to the end."
+      : "Switch the vacuum on at the vacuum and check it holds the board; leave it on until the parts are lifted."
+    const reason = `${REVERSE_HOSES} ${NO_EXTRACTION} ${vacuum}`
+    if (holdDownConfirmed) return pass(reason)
+    return fail(reason, {
+      kind: "confirm-hold-down",
+      label: holdDown.nc ? "Confirm" : "Vacuum on and holding the board",
+      plateId: plate.id,
+    })
+  },
+}
+
 /** In the order a user resolves them: machine access, the plate, then the machine itself. */
 export const RUN_CHECKLIST: readonly RunCheckRow[] = [
   deviceConnected,
   plateCompiles,
+  operationsChosen,
   toolsAssigned,
   operationsCurrent,
   designRulesMet,
   matchesMachine,
+  vacuumBedReady,
   programTransfers,
   machineReady,
 ]
@@ -363,11 +507,13 @@ export function evaluateRunChecklist(
   context: RunContext,
   rows: readonly RunCheckRow[] = RUN_CHECKLIST
 ): RunChecklist {
-  const checks = rows.map((row) => ({
-    id: row.id,
-    label: row.label,
-    result: row.show(context),
-  }))
+  const checks = rows
+    .filter((row) => row.applies?.(context) ?? true)
+    .map((row) => ({
+      id: row.id,
+      label: row.label,
+      result: row.show(context),
+    }))
   const blocked = checks.find((check) => check.result.status !== "pass")
   return {
     checks,

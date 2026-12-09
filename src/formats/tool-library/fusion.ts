@@ -2,6 +2,7 @@ import {
   ToolShapeSchema,
   clone,
   createPreset,
+  roundedPreset,
   createTool,
   cuttingPresetMaterial,
   defaultProbeProfile,
@@ -318,7 +319,8 @@ export function fusionTool(
         value["use-feed-per-revolution"],
         "preset.use-feed-per-revolution"
       )
-      return preset
+      // Fusion derives speeds and feeds from a surface speed: 11962.235905410247 rpm is 11962.
+      return roundedPreset(preset)
     }
   )
   tool.source = {

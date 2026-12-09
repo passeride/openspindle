@@ -39,6 +39,10 @@ export function libraryTarget(
               stocks: library.stocks,
               defaultStockId: library.defaultStockId,
             },
+            {
+              type: "library.laserMaterials",
+              materials: library.laserMaterials,
+            },
           ],
         },
         { record: false }

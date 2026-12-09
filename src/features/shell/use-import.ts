@@ -3,6 +3,7 @@ import { toast } from "sonner"
 import { useFixtureLibraryStore } from "@/app/fixtures/fixture-context"
 import { projectPlacement } from "@/app/fixtures/plate-profile"
 import {
+  defaultStock,
   isEmptyPlaceholder,
   keptSetup,
   targetPlate,
@@ -42,7 +43,6 @@ import { DEFAULT_KIT, kitForPlate } from "@/domain/fixtures/catalog"
 import type { FixtureKit } from "@/domain/fixtures/fixture-kit"
 import { clearSectionSelection } from "@/features/prepare/selection"
 import { openDialog } from "./dialogs"
-import { createDefaultStockLibrary } from "@/domain/stock/catalog"
 import { markedStock } from "@/domain/nc/stock-markers"
 
 /** Workspace changes that must not interleave (imports, opening and saving projects). */
@@ -71,10 +71,7 @@ export function useImportContext(): () => ImportContext {
     const empty = selected && isEmptyPlaceholder(selected) ? selected : null
     return {
       tools: state.tools,
-      stock:
-        state.stocks.find((stock) => stock.id === state.defaultStockId) ??
-        state.stocks.at(0) ??
-        createDefaultStockLibrary()[0],
+      stock: defaultStock(state),
       placement: empty
         ? bedOf(empty.setup)
         : projectPlacement(state, fixtures.state),

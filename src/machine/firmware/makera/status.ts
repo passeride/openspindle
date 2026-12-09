@@ -7,6 +7,9 @@ import type {
 } from "../../contract/index.ts"
 import type { Identity } from "../adapter.ts"
 
+/** The tool number the firmware gives the laser module (Laser.cpp: M321 runs `M6 T8888`). */
+const LASER_MODULE_TOOL = 8888
+
 /** Diagnose reports older than this are not merged into status. */
 const DIAGNOSTICS_MAX_AGE_MS = 5000
 /** FuncSetting bit 2: automatic tool changer (Kernel.cpp, ATCHandler.cpp). */
@@ -186,7 +189,12 @@ export function parseStatus(
   const work = position(f.WPos, scale)
   // Kernel.cpp prints the tool offset in millimetres whatever the unit mode.
   const toolOffset = n("T", 1)
+  // Kernel.cpp: L:mode, on, testing, power (% of the output now), scale (% set by M325).
   const laserMode = flag(f.L?.[0])
+  const tool = integer(f.T?.[0])
+  let laserInstalled: boolean | null = null
+  if (laserMode === true || tool === LASER_MODULE_TOOL) laserInstalled = true
+  else if (laserMode === false && tool !== null) laserInstalled = false
   return {
     identity: { model, atc: (funcSetting & ATC_FLAG) !== 0 },
     telemetry: {
@@ -208,10 +216,13 @@ export function parseStatus(
       spindleTemperature: f.S?.length === 10 ? n("S", 4) : null,
       controllerTemperature: f.S?.length === 10 ? n("S", 5) : null,
       // Kernel.cpp prints tool numbers as integers ("T:%d,%1.3f,%d").
-      tool: integer(f.T?.[0]),
+      tool,
       toolOffset,
       requestedTool: manualTool ? integer(f.T?.[2]) : null,
       laserMode,
+      laserInstalled,
+      laserPower: n("L", 3),
+      laserPowerScale: n("L", 4),
       vacuumAuto: flag(f.S?.[3]),
       blowingAuto: flag(assists?.[0]),
       bedCleanAuto: flag(assists?.[1]),

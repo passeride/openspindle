@@ -144,12 +144,13 @@ export function DesignRuleResults() {
                   problem={violation.message}
                   suggestion={violation.suggestion}
                   action={
-                    fix?.kind === "resolve-rule" && (
+                    (fix?.kind === "resolve-rule" ||
+                      fix?.kind === "pcb-side") && (
                       <Button
                         variant={error ? "warning" : "outline"}
                         size="xs"
                         disabled={outOfDate}
-                        aria-label={`Apply: ${violation.suggestion}`}
+                        aria-label={`${QUICK_FIX_LABELS[fix.kind]}: ${violation.suggestion}`}
                         onClick={() => {
                           quickFix(result.plate, fix)
                           checkPlateDesignRules(workspace.state, plateId)

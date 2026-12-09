@@ -1,4 +1,5 @@
 import { createAtom, useSelector } from "@tanstack/react-store"
+import { Play } from "lucide-react"
 import { Alert, AlertDescription } from "@/components/ui/alert"
 import {
   AlertDialog,
@@ -17,6 +18,7 @@ import type { MachineAction } from "./job-hooks"
 import { pauseKey } from "./job-view"
 import type { JobViewOf, ToolRequest } from "./job-view"
 import { MachineActionButton, StageCard, StopButton } from "./stage-card"
+import { HoldDownReminder } from "./vacuum-hold-down"
 
 /** Product details worth checking against the tool in hand. */
 function ToolDetails({ tool }: { tool: Tool }) {
@@ -109,10 +111,10 @@ function ToolChangeDialog({
           {stop && <StopButton action={stop} />}
           <MachineActionButton
             action={confirm}
-            label="Confirm"
+            label="Confirm installed"
             pendingLabel="Confirming…"
             variant="default"
-            icon={null}
+            icon={<Play data-icon="inline-start" />}
           />
         </AlertDialogFooter>
       </AlertDialogContent>
@@ -162,6 +164,7 @@ export function ToolChangePrompt({
             <AlertDescription>{note}</AlertDescription>
           </Alert>
         )}
+        <HoldDownReminder />
       </StageCard>
       {/* On tool-changer machines, confirming would loosen the tool instead. */}
       {!atc && (

@@ -1,20 +1,30 @@
+import {
+  isHeightCompensationOff,
+  moveTargetOnMachine,
+} from "../../contract/index.ts"
 import type {
   Axis,
   CommandKind,
+  CommandOf,
   GoToTarget,
   JobState,
   MachineCommand,
   Telemetry,
 } from "../../contract/index.ts"
+import { CLEARANCE_Z } from "../../../domain/fixtures/makera-z1/work-envelope.ts"
 import type { CommandPlan, FirmwareRules, Identity } from "../adapter.ts"
 import { FRAME_TYPES } from "./codec.ts"
+import { lineStartsSpindle } from "./dialect.ts"
 
 const MM_PER_INCH = 25.4
 const axisKey = (axis: Axis) => axis.toLowerCase() as "x" | "y" | "z"
 const decimal = (value: number) => String(Number(value.toFixed(4)))
 
 type PlanOptions = Partial<
-  Pick<CommandPlan, "acknowledged" | "timeoutMs" | "motion" | "startsFromAlarm">
+  Pick<
+    CommandPlan,
+    "acknowledged" | "timeoutMs" | "motion" | "startsFromAlarm" | "then"
+  >
 >
 
 const command = (
@@ -28,6 +38,7 @@ const command = (
   motion: options.motion ?? false,
   verify,
   ...(options.startsFromAlarm ? { startsFromAlarm: true } : {}),
+  ...(options.then ? { then: options.then } : {}),
 })
 
 /** ATCHandler's go-to codes: each lifts Z to the clearance height first. */
@@ -74,6 +85,59 @@ function arrived(target: GoToTarget): CommandPlan["verify"] {
       return false
     return moved || after.receivedAt - since >= GO_TO_SETTLE_MS
   }
+}
+
+/** How far a move to coordinates may end from its target, mm: the reported position's rounding. */
+const MOVE_TOLERANCE = 0.005
+
+/**
+ * One rapid in machine coordinates (`G53 G0`, converted for inch mode) of the axes `to` names,
+ * verified by Idle at that position.
+ */
+function machineRapid(
+  to: { x?: number; y?: number; z?: number },
+  telemetry: Telemetry,
+  then?: CommandPlan
+): CommandPlan {
+  const scale = telemetry.units === "in" ? 1 / MM_PER_INCH : 1
+  const axes = (["x", "y", "z"] as const).flatMap((key) => {
+    const value = to[key]
+    return value === undefined ? [] : [[key, value] as const]
+  })
+  const words = axes.map(
+    ([key, value]) => `${key.toUpperCase()}${decimal(value * scale)}`
+  )
+  return command(
+    `G53 G0 ${words.join(" ")}`,
+    (after) =>
+      after.state === "Idle" &&
+      !!after.machine &&
+      axes.every(
+        ([key, value]) =>
+          Math.abs(after.machine![key] - value) <= MOVE_TOLERANCE
+      ),
+    { timeoutMs: 60000, motion: true, then }
+  )
+}
+
+/**
+ * A move to coordinates in legs, each verified before the next: up to the clearance unless the
+ * tool is higher already, over in X and Y, then to Z when one is given.
+ */
+function moveToPlan(
+  action: CommandOf<"moveTo">,
+  telemetry: Telemetry
+): CommandPlan {
+  const target = moveTargetOnMachine(action, telemetry)
+  const at = telemetry.machine
+  if (!target || !at)
+    throw new Error("A move to coordinates needs the reported position.")
+  const down =
+    target.z === null ? undefined : machineRapid({ z: target.z }, telemetry)
+  const over = machineRapid({ x: target.x, y: target.y }, telemetry, down)
+  return at.z < CLEARANCE_Z - MOVE_TOLERANCE
+    ? machineRapid({ z: CLEARANCE_Z }, telemetry, over)
+    : over
 }
 
 /** SimpleShell, Robot, Player, SpindleControl and Switch handlers, each with its telemetry proof. */
@@ -154,6 +218,8 @@ export function planMakeraCommand(
         timeoutMs: 60000,
         motion: true,
       })
+    case "moveTo":
+      return moveToPlan(action, telemetry)
     case "spindleStart":
       return command(
         `M3 S${action.rpm}`,
@@ -267,6 +333,8 @@ export const makeraRules: FirmwareRules = {
       case "jog":
       case "goTo":
         return telemetry.machine !== null
+      case "moveTo":
+        return telemetry.machine !== null && telemetry.work !== null
       case "zero":
       case "setWork":
         return telemetry.work !== null
@@ -433,6 +501,16 @@ export const makeraRules: FirmwareRules = {
         return state === "Idle"
           ? null
           : "This control requires an idle machine."
+      case "moveTo":
+        if (telemetry.estop !== false)
+          return "Waiting for the device to report a released emergency stop."
+        if (telemetry.spindleOn !== false)
+          return "The device must report the spindle stopped first."
+        if (state !== "Idle") return "This control requires an idle machine."
+        // The machine applies a height map to machine-coordinate moves too.
+        return isHeightCompensationOff(telemetry)
+          ? null
+          : "Clear the height map first: the machine applies it to every move."
       case "vacuum":
       case "vacuumAuto":
         if (telemetry.estop === true)
@@ -477,6 +555,8 @@ export const makeraRules: FirmwareRules = {
       return "The device does not report its bed-clean mode; job completion cannot be verified."
     return toolSetterReason(telemetry)
   },
+
+  startsSpindle: lineStartsSpindle,
 
   readHeightMap(telemetry, job: JobState | null) {
     if (job?.wait?.reason === "program-pause" && telemetry.state === "Pause")

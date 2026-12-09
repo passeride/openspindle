@@ -16,6 +16,15 @@ const reset = (name: string, meaning: string): MachineAlarm => ({
  * halted (`H:`): those below 21 clear by unlocking, those from 21 only with a reset, the spindle
  * alarm only by switching the machine off and on. MainButton halts with E-stop only when the
  * machine is not halted already, so another reason may stand while the E-stop is pressed.
+ *
+ * Every probe failure halts with PROBE_FAIL (3) (ZProbe.cpp, MakeraZ1Firmware a9918d9: 561, 577,
+ * 606, 655, 771), the probe guard's "ALARM: unexpected probe trigger" among them: with T0 or T9999
+ * held, the probe's input firing while X or Y moves, or Z rises, stops the axes (read_probe,
+ * 207-215), and the halt follows in on_idle, which homing's waits run. Homing is such a move:
+ * when the guard stops it, Endstops::home then finds a switch that never closed and sets
+ * HOME_FAIL (2) over it (Endstops.cpp 908, 1001, 1014), so the machine reports 2 for what the
+ * probe stopped. A grid point (G32) that finds no surface
+ * halts nothing: the grid ends with "Probe failed to complete" (CartGridStrategy.cpp 392-394).
  */
 export const Z1_ALARMS: Readonly<Record<number, MachineAlarm>> = {
   1: unlock(
@@ -24,9 +33,12 @@ export const Z1_ALARMS: Readonly<Record<number, MachineAlarm>> = {
   ),
   2: unlock(
     "Homing failed",
-    "An axis ran its full travel without closing its home switch, or did not move at all, as with the E-stop pressed. The Z1 homes as it starts, so this returns after a restart until the cause is fixed."
+    "An axis stopped before closing its home switch: it ran its full travel, did not move at all, as with the E-stop pressed, or was stopped by the probe's input firing while a probe (T0 or T9999) is held. The Z1 homes as it starts, so this returns after a restart until the cause is fixed."
   ),
-  3: unlock("Probing failed", "A probe move ended without a touch."),
+  3: unlock(
+    "Probe alarm",
+    "A probe move ended without a touch, the probe read triggered before a move began, or its input fired while the machine moved with a probe held (unexpected probe trigger)."
+  ),
   4: unlock(
     "Tool calibration failed",
     "The tool could not be changed or measured."

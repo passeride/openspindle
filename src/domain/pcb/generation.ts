@@ -1,3 +1,17 @@
+import type { OperationSource } from "../operations/operation"
+
+/**
+ * A source as a plate keeps it: a PCB operation whose program holds nothing (an empty or blank
+ * NC) has no program, and is pending (null) until it is generated.
+ */
+export function pendingWhenEmpty<TSource extends OperationSource>(
+  source: TSource
+): TSource {
+  if (source.kind !== "pcb" || source.nc === null || source.nc.trim() !== "")
+    return source
+  return { ...source, nc: null }
+}
+
 /** Distinct tool numbers a program selects; words in comments do not count. */
 export function generatedToolSlots(source: string): string[] {
   const slots = new Set<number>()

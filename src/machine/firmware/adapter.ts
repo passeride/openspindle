@@ -178,6 +178,11 @@ export type CommandPlan = {
   readonly startsFromAlarm?: boolean
   /** The telemetry post-condition that proves the command took effect. */
   readonly verify: (after: Telemetry, before: Telemetry) => boolean
+  /**
+   * A command that moves in legs: the next one, sent only once this one is verified and the
+   * command is admitted again; nothing follows a leg that fails.
+   */
+  readonly then?: CommandPlan
 }
 
 /** A setting sent before play: acknowledged, then confirmed by a newer status. */
@@ -247,6 +252,11 @@ export interface CompletionTracker {
   pauseRequested: () => void
   stopRequested: () => void
   disconnected: () => CompletionUpdate
+  /**
+   * After `disconnected`, the machine was found still playing the file followed: follow it
+   * again from the next status.
+   */
+  reconnected: () => void
   tick: (now: number) => CompletionUpdate
   /** A program stream exists: acknowledgements belong to played lines. */
   readonly streaming: boolean
@@ -290,6 +300,15 @@ export interface JobProtocol {
    * with; null for other text. The machine no longer runs the program sent.
    */
   droppedLine: (text: string) => number | null
+  /**
+   * A read-only query for the file the player plays, and its reply: the file's path, or null
+   * when it plays none or does not say which; null for other text. After a lost connection it
+   * tells whether the machine still plays the job's file.
+   */
+  readonly playing?: {
+    readonly query: OutboundFrame
+    readonly reply: (text: string) => { readonly path: string | null } | null
+  }
   createCompletion: (
     program: PreparedProgram,
     bedClean: boolean | null,
@@ -298,7 +317,10 @@ export interface JobProtocol {
 }
 
 export interface FirmwareAdapter {
-  /** Physical finite controller jogging; bounds use freshly read machine anchors. */
+  /**
+   * The machine's travel, for physical finite controller jogging and moves to coordinates;
+   * bounds use freshly read machine anchors.
+   */
   readonly controllerStepBounds?: (anchors: AnchorConfiguration) => {
     min: readonly [number, number, number]
     max: readonly [number, number, number]
@@ -398,6 +420,12 @@ export interface FirmwareAdapter {
     parse: (text: string, key: string) => number | null | undefined
     /** A keyed reply from any anchor read or write (delayed replies are swallowed). */
     isReply: (text: string) => boolean
+    /**
+     * The settings of where the machine has its 4th axis module (`AnchorConfiguration.rotary`),
+     * read after the anchors' keys, in that order; absent when it keeps none. A machine without
+     * them reads its anchors without.
+     */
+    readonly rotaryKeys?: readonly string[]
     /** The anchors from the values of `keys`, in order, with ids that never change. */
     build: (values: readonly number[], fetchedAt: number) => AnchorConfiguration
     /**

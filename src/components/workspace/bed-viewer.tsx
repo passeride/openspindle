@@ -65,6 +65,13 @@ type Props = {
   selectedPlateId: string | null
   onSelectPlate: (id: string) => void
   selectedLineRanges?: LineRange[]
+  /** The selected plate's paths not selected drawn faint, so the selected ones stand out. */
+  dimUnselected?: boolean
+  /**
+   * A box on a plate's bed the view looks at, fitted, once for each key: what a PCB step works
+   * on. The view is the user's to move after; null or absent leaves it be.
+   */
+  frame?: ViewerFrame | null
   /** Program lines each plate leaves out of the view, such as hidden operations', by plate id. */
   hiddenLineRanges?: Readonly<Record<string, readonly LineRange[]>>
   /** Fixtures each plate leaves out of the view (their ids), by plate id. */
@@ -103,6 +110,14 @@ type Props = {
   labeled?: boolean
 }
 
+/** A box on a plate's bed for the view to look at once for its key (`BedViewer`'s `frame`). */
+export type ViewerFrame = {
+  readonly key: string
+  readonly plateId: string
+  /** In the plate's bed coordinates; null until there is something to look at. */
+  readonly bounds: ViewerBounds | null
+}
+
 export function BedViewer({
   preview,
   orbit,
@@ -112,6 +127,8 @@ export function BedViewer({
   selectedPlateId,
   onSelectPlate,
   selectedLineRanges,
+  dimUnselected,
+  frame,
   hiddenLineRanges,
   hiddenFixtures,
   ghosts,
@@ -140,6 +157,8 @@ export function BedViewer({
   const zoomChange = useRef(onZoomChange)
   const arrange = useRef(onArrange)
   const restored = useRef(false)
+  /** The key of the frame last looked at. */
+  const framed = useRef<string | null>(null)
   const sceneRef = useRef<BedScene | null>(null)
   const models = useOptionalHost()?.models
   const [error, setError] = useState("")
@@ -215,6 +234,7 @@ export function BedViewer({
       }
       release()
       restored.current = false
+      framed.current = null
       scene.dispose()
       sceneRef.current = null
     }
@@ -227,6 +247,7 @@ export function BedViewer({
       layers,
       selectedPlateId,
       selectedLineRanges,
+      dimUnselected,
       hiddenLineRanges,
       hiddenFixtures,
       ghosts,
@@ -242,6 +263,7 @@ export function BedViewer({
     removal,
     selectedPlateId,
     selectedLineRanges,
+    dimUnselected,
     hiddenLineRanges,
     hiddenFixtures,
     ghosts,
@@ -289,6 +311,13 @@ export function BedViewer({
   useEffect(() => {
     sceneRef.current?.setZoom(zoom)
   }, [zoom, resetKey])
+  // After the view and its zoom, which it replaces: once for each key, so the user's moves stay.
+  useEffect(() => {
+    const scene = sceneRef.current
+    if (!scene || !frame?.bounds || framed.current === frame.key) return
+    framed.current = frame.key
+    scene.frameBounds(frame.plateId, frame.bounds)
+  }, [frame])
   useEffect(() => {
     sceneRef.current?.setStyle(style)
   }, [style])

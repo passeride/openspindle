@@ -58,6 +58,15 @@ function LibraryToolbar({ library }: { library: ToolLibrary }) {
         >
           FreeCAD library
         </Button>
+        <Button
+          variant="ghost"
+          disabled={busy}
+          onClick={() =>
+            library.guard(() => openDialog({ kind: "laser-materials" }))
+          }
+        >
+          Laser materials
+        </Button>
         <FilePicker
           accept={LIBRARY_FILES}
           aria-label="Import tool library"
@@ -82,6 +91,15 @@ function LibraryToolbar({ library }: { library: ToolLibrary }) {
           <ArrowUpFromLine />
           Export
         </Button>
+        {library.unroundedTools > 0 && (
+          <Button
+            variant="ghost"
+            disabled={busy}
+            onClick={library.roundPresets}
+          >
+            Round preset values
+          </Button>
+        )}
       </div>
       <ToolCatalogSelect
         controller={library.table}

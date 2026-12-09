@@ -200,6 +200,8 @@ export const MachineSnapshotSchema = z.object({
     error: z.string().nullable(),
     /** Reset rebooted the machine; the same device is connected again once it answers. */
     restarting: z.boolean(),
+    /** A network connection dropped on its own; the same device is connected again once it answers. */
+    reconnecting: z.boolean(),
     /**
      * Settings were saved on the machine over this connection that it applies only once it
      * restarts. A new connection, as after Reset, starts without them.
@@ -252,6 +254,7 @@ export function disconnectedSnapshot(
       device: null,
       error,
       restarting: false,
+      reconnecting: false,
       restartNeeded: false,
     },
     features: null,

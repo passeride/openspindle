@@ -1,7 +1,9 @@
 import { useMemo } from "react"
 import { useQueryClient } from "@tanstack/react-query"
+import { createAtom, useSelector } from "@tanstack/react-store"
 import { toast } from "sonner"
 import { limitsFor, planFor } from "@/app/job/plan-store"
+import { cancelResume, nextRun, resumeRequest } from "@/app/job/resume"
 import {
   programPositionOf,
   simulatedBedOf,
@@ -11,10 +13,11 @@ import {
   plateIndex,
   useWorkspaceStore,
 } from "@/app/workspace/workspace-context"
-import { compilePlate } from "@/domain/compile/compile"
 import type { CompiledPlate } from "@/domain/compile/compile"
 import { kitForPlate } from "@/domain/fixtures/catalog"
+import { holdDownAssists, plateHoldDown } from "@/domain/plate/hold-down"
 import { plateLabel } from "@/domain/plate/plate"
+import type { Operation } from "@/domain/operations/operation"
 import type { Plate } from "@/domain/plate/plate"
 import { rulesOf } from "@/domain/rules/rules"
 import { runSubjects } from "@/domain/rules/stages"
@@ -36,6 +39,7 @@ import type { Tool } from "@/domain/tools/tool"
 import {
   machineKeys,
   useCachedConfiguration,
+  useContinueJob,
   useDismissJob,
   useMachineCommand,
   useMachineSnapshot,
@@ -45,8 +49,14 @@ import {
   useMachineHost,
 } from "@/platform/machine"
 import { createJobSession, jobSessionStore } from "./job-session"
+import { pauseKey } from "./job-view"
 import type { ProgramCheck } from "./program-check"
 import { evaluateRunChecklist } from "./run-checklist"
+import {
+  confirmedHoldDown,
+  lastRunOnVacuumBed,
+  recordHoldDownRun,
+} from "./hold-down-state"
 import type { RunChecklist } from "./run-checklist"
 import { openDialog } from "@/features/shell/dialogs"
 import { zJobIssue, zJobSignature } from "./z-probe-job"
@@ -56,7 +66,11 @@ import type { ZProbeCompletion } from "./z-probe-job"
 export function useRunChecklist(
   plate: Plate | null,
   compiled: CompiledPlate | null,
-  check: ProgramCheck
+  check: ProgramCheck,
+  // The operations the plate machines that Run leaves out.
+  skipped: readonly Operation[] = [],
+  // The plate's suppressed operations, which it never machines.
+  suppressed: readonly Operation[] = []
 ): RunChecklist {
   const snapshot = useMachineSnapshot()
   const diagnostics = usePlateDiagnostics(plate)
@@ -67,6 +81,8 @@ export function useRunChecklist(
   const compensation = snapshot.telemetry?.compensation ?? null
   const originX = snapshot.telemetry?.workOrigin?.x ?? null
   const originY = snapshot.telemetry?.workOrigin?.y ?? null
+  const confirmed = useSelector(confirmedHoldDown)
+  const lastRuns = useSelector(lastRunOnVacuumBed)
   const runFailures = useMemo(
     () =>
       runRules(
@@ -83,12 +99,17 @@ export function useRunChecklist(
   )
   return evaluateRunChecklist({
     plate,
+    skipped,
+    suppressed,
     compiled,
     diagnostics,
     runFailures,
     designRules,
     snapshot,
     check,
+    holdDownConfirmed: !!plate && confirmed === plate.id,
+    lastRunOnVacuumBed:
+      connectedDeviceId !== null && lastRuns.get(connectedDeviceId) === true,
   })
 }
 
@@ -114,17 +135,28 @@ export type JobActions = {
   readonly stop: MachineAction
   /** Clears a finished job from the machine and ends this window's Run session. */
   readonly dismiss: MachineAction
+  /** Plays the next part of a job a lost connection ended unverified with parts left. */
+  readonly continueJob: MachineAction
 }
+
+/**
+ * The tool-change wait Confirm installed was sent for, by `pauseKey`. Its confirmation stays
+ * pending until the machine reports the job past that wait, or the command fails.
+ */
+const confirmedWaitAtom = createAtom<string | null>(null)
 
 /** Every machine action of the Job tab, enabled by availability; failures become toasts. */
 export function useJobActions(): JobActions {
-  const { availability } = useMachineSnapshot()
+  const { availability, job } = useMachineSnapshot()
   const command = useMachineCommand()
+  const confirmTool = useMachineCommand()
+  const confirmedWait = useSelector(confirmedWaitAtom)
+  const toolWait =
+    job?.wait?.reason === "tool-change" ? pauseKey(job, job.wait) : null
   const stop = useStopMachine()
   const dismiss = useDismissJob()
-  const execute = (
-    type: "pause" | "resume" | "confirmToolChange"
-  ): MachineAction => ({
+  const continueJob = useContinueJob()
+  const execute = (type: "pause" | "resume"): MachineAction => ({
     reason: availabilityReason(availability[type]),
     pending: command.isPending,
     run: () => command.mutate({ type }, { onError: report }),
@@ -132,7 +164,24 @@ export function useJobActions(): JobActions {
   return {
     pause: execute("pause"),
     resume: execute("resume"),
-    confirmToolChange: execute("confirmToolChange"),
+    confirmToolChange: {
+      reason: availabilityReason(availability.confirmToolChange),
+      pending:
+        confirmTool.isPending ||
+        (toolWait !== null && confirmedWait === toolWait),
+      run: () => {
+        confirmedWaitAtom.set(() => toolWait)
+        confirmTool.mutate(
+          { type: "confirmToolChange" },
+          {
+            onError: (error) => {
+              confirmedWaitAtom.set(() => null)
+              report(error)
+            },
+          }
+        )
+      },
+    },
     stop: {
       reason: availabilityReason(availability.stop),
       pending: stop.isPending,
@@ -148,6 +197,13 @@ export function useJobActions(): JobActions {
           },
           onError: report,
         }),
+    },
+    continueJob: {
+      reason: availabilityReason(availability.run),
+      pending: continueJob.isPending,
+      run: () => {
+        if (job) continueJob.mutate(job.id, { onError: report })
+      },
     },
   }
 }
@@ -217,6 +273,10 @@ export function useRunJob() {
         device
       )
       jobSessionStore.actions.begin(session)
+      recordHoldDownRun(
+        device ? machineId(device) : null,
+        plateHoldDown(plate.setup) !== null
+      )
       run.mutate(
         {
           id: session.runId,
@@ -241,10 +301,17 @@ export function useRunJob() {
             configuration,
           }),
           source: compiled.program.source,
-          assists: plate.setup.assists,
+          // On a vacuum bed the program switches, no assist may switch the vacuum off.
+          assists: holdDownAssists(plate.setup),
           ...(keptTool !== null && { keepTool: true }),
         },
-        { onError: report }
+        {
+          // A resume Run sent is done with: the job it runs is followed from here.
+          onSuccess: () => {
+            if (resumeRequest()?.plate.id === plate.id) cancelResume()
+          },
+          onError: report,
+        }
       )
     }
     // The simulator first takes what the plate positions on its bed, to probe against it.
@@ -280,15 +347,18 @@ export function useRunJob() {
           return
         }
         const fresh = await host.snapshot()
-        const current = workspace.state.plates.find(
+        const found = workspace.state.plates.find(
           (entry) => entry.id === plate.id
         )
+        // What Run sends for the plate (a resume, or the plate as Run machines it), which the
+        // signature is of.
+        const current = found && nextRun(found, workspace.state.tools)
         const t = fresh.telemetry
         if (
           !current ||
           zJobSignature(
-            current,
-            compilePlate(current, workspace.state.tools),
+            current.plate,
+            current.compiled,
             workspace.state.tools
           ) !== signature ||
           signature !== completion.signature ||

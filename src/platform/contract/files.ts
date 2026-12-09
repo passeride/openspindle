@@ -57,6 +57,14 @@ export const FILE_KINDS = {
     maxBytes: 200 * MiB,
     mime: "application/zip",
   },
+  /** The laser material library, as Spinnvill exports and imports it. */
+  laserMaterials: {
+    title: "Laser materials",
+    extensions: ["json"],
+    saveExtensions: ["json"],
+    maxBytes: 16 * MiB,
+    mime: "application/json",
+  },
   sharedTools: {
     title: "Shared tool library",
     extensions: ["osptools"],
@@ -130,6 +138,7 @@ export const FileKindSchema = z.enum([
   "project",
   "program",
   "toolLibrary",
+  "laserMaterials",
   "recovery",
   "inspectionJson",
   "inspectionCsv",

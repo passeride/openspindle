@@ -1,3 +1,4 @@
+import type { ScrewHead } from "@/domain/plate/stock-holders"
 import type { ReferenceModel } from "@/domain/models/reference"
 import type { ToolpathBounds } from "@/domain/compile/toolpath-bounds"
 import type { Cylinder, Place, Severity } from "@/domain/diagnostics"
@@ -18,6 +19,31 @@ export type StoredAnchor = {
   /** Registered bed XY in millimeters; never raw machine coordinates. */
   position: [number, number]
   source?: string
+}
+
+/** One standing dowel pin, in bed coordinates. */
+export type ViewerPin = {
+  /** The pin's axis at its bottom, in the spoilboard under the stock. */
+  readonly bottom: Point3
+  readonly radius: number
+  readonly height: number
+  /** The zone moves keep out of round it: its radius, from the stock's top to its top. */
+  readonly keepOut: {
+    readonly radius: number
+    readonly bottom: number
+    readonly top: number
+  }
+}
+
+/**
+ * The Dowel pins of a Dowel holes operation (`standingPins`), drawn standing from `fromLine` of
+ * the program on (the stop that installs them); null from its start. `id` is what hides them,
+ * among the plate's hidden fixtures.
+ */
+export type ViewerPinSet = {
+  readonly id: string
+  readonly pins: readonly ViewerPin[]
+  readonly fromLine: number | null
 }
 
 /** A stretch of the program with one tool in the spindle, and the segments that tool makes. */
@@ -67,6 +93,10 @@ export type ViewerPlate = {
   deviceId: string | null
   /** Fixed machine hardware, in bed coordinates, independent of the stock's placement. */
   toolSetter?: Cylinder | null
+  /** The heads of the screws its fixtures are held down with, drawn with the fixtures. */
+  screws?: readonly ScrewHead[]
+  /** The plate's standing dowel pins; absent for none. */
+  pins?: readonly ViewerPinSet[]
 }
 
 /**

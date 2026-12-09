@@ -1,3 +1,4 @@
+import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { openDialog } from "@/features/shell/dialogs"
 import { useId } from "react"
@@ -56,6 +57,7 @@ function JobControls({
             <MachineActionButton
               action={actions.confirmToolChange}
               label="Confirm installed"
+              pendingLabel="Confirming…"
               variant="default"
               icon={<Play data-icon="inline-start" />}
             />
@@ -75,38 +77,67 @@ function JobControls({
       )
     case "ended":
       return (
-        <MachineActionButton
-          action={actions.dismiss}
-          label="Dismiss"
-          icon={<X data-icon="inline-start" />}
-        />
+        <>
+          {view.job.continueWith !== null && (
+            <MachineActionButton
+              action={actions.continueJob}
+              label={`Continue with part ${view.job.continueWith + 1}`}
+              pendingLabel="Continuing…"
+              variant="default"
+              icon={<Play data-icon="inline-start" />}
+            />
+          )}
+          <MachineActionButton
+            action={actions.dismiss}
+            label="Dismiss"
+            icon={<X data-icon="inline-start" />}
+          />
+        </>
       )
   }
 }
 
-/** Run keeping the tool the machine holds, which is the program's first. */
-export type KeepTool = {
+/** The program's first tool, which the machine holds at Run. */
+export type HeldFirstTool = {
   readonly tool: number
-  readonly kept: boolean
-  readonly onKeptChange: (kept: boolean) => void
+  /**
+   * Whether Run keeps it rather than change to it; null where Run refuses keeping it, as on a
+   * machine that changes tools by hand, so the job's first change installs and measures it.
+   */
+  readonly keep: {
+    readonly kept: boolean
+    readonly onKeptChange: (kept: boolean) => void
+  } | null
 }
 
 const keepToolHint = (tool: number) =>
   `The machine holds T${tool}, the program's first tool. Kept, the job starts without stopping to change and measure it: for a bit you set work Z with.`
 
-function KeepToolSwitch({ keepTool }: { keepTool: KeepTool }) {
+const installToolHint = (tool: number) =>
+  `The machine holds T${tool}, the program's first tool. The job still stops at its first tool change: install T${tool}, confirm, and the machine measures it on the tool setter.`
+
+function FirstToolControl({ first }: { first: HeldFirstTool }) {
   const id = useId()
-  const hint = keepToolHint(keepTool.tool)
+  const { tool, keep } = first
+  if (!keep)
+    return (
+      <Badge variant="outline">
+        <Hint text={installToolHint(tool)}>
+          Install T{tool} · measured on the setter
+        </Hint>
+      </Badge>
+    )
+  const hint = keepToolHint(tool)
   return (
     <Field orientation="horizontal" className="w-auto">
       <Switch
         id={id}
-        checked={keepTool.kept}
+        checked={keep.kept}
         aria-description={hint}
-        onCheckedChange={keepTool.onKeptChange}
+        onCheckedChange={keep.onKeptChange}
       />
       <FieldLabel htmlFor={id}>
-        <Hint text={hint}>Keep T{keepTool.tool}</Hint>
+        <Hint text={hint}>Keep T{tool}</Hint>
       </FieldLabel>
     </Field>
   )
@@ -120,14 +151,14 @@ export function JobToolbar({
   view,
   actions,
   run,
-  keepTool,
+  firstTool,
 }: {
   view: JobView
   actions: JobActions
   /** Disabled with the Run checklist's first blocker. */
   run: MachineAction
-  /** Offered beside Run while the machine holds the program's first tool. */
-  keepTool: KeepTool | null
+  /** Shown beside Run while the machine holds the program's first tool. */
+  firstTool: HeldFirstTool | null
 }) {
   return (
     <div
@@ -139,8 +170,8 @@ export function JobToolbar({
       <Button variant="outline" onClick={() => openDialog({ kind: "history" })}>
         History
       </Button>
-      {view.kind === "idle" && keepTool && (
-        <KeepToolSwitch keepTool={keepTool} />
+      {view.kind === "idle" && firstTool && (
+        <FirstToolControl first={firstTool} />
       )}
       {view.kind !== "idle" && (
         <div className="ml-auto min-w-0">

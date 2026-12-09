@@ -70,6 +70,11 @@ function representative(
       return { key, command: { type: key, x: 0, y: 0 } }
     case "goTo":
       return { key, command: { type: key, target: "clearance" } }
+    case "moveTo":
+      return {
+        key,
+        command: { type: key, frame: "machine", x: 0, y: 0, z: null },
+      }
     case "spindleStart":
       return {
         key,

@@ -188,6 +188,10 @@ export const useRunProgram = () =>
   )
 export const useDismissJob = () =>
   useMachineMutation("dismissJob", (machine, _: void) => machine.dismissJob())
+export const useContinueJob = () =>
+  useMachineMutation("continueJob", (machine, jobId: string) =>
+    machine.continueJob(jobId)
+  )
 export const useSimulateBed = () =>
   useMachineMutation("simulateBed", (machine, bed: SimulatedBed) =>
     machine.simulateBed(bed)

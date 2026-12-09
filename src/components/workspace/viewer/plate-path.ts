@@ -43,6 +43,8 @@ export type PathPresentation = Omit<
   frame?: PlaybackFrame | null
   /** What the plate leaves out of its program, drawn faint; absent for none. */
   ghosts?: readonly ViewerGhost[]
+  /** The paths not selected drawn faint, so the selected ones stand out, such as a PCB step's. */
+  dimmed?: boolean
 }
 
 /**
@@ -211,7 +213,7 @@ export class PlatePath {
     this.probes.group.visible = layers.probes
     this.workArea.group.visible = layers.axes
     this.ghosts.group.visible = layers.past || layers.future
-    this.toolpath.emphasize(state.active)
+    this.toolpath.emphasize(state.active, state.dimmed === true)
     this.workArea.emphasize(state.active)
     this.probes.present({ ...state, ...probeCursor(frame) })
     if (layers.tool && state.liveTool && !frame) {

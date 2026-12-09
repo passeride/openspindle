@@ -56,11 +56,15 @@ export async function readAnchorConfiguration(
   )
   requireAdmission(context, { key: "readAnchors" }, before)
   const values = await readAnchorValues(context, anchors)
+  const rotary = await readRotary(context, anchors)
   const slots = anchors.added
     ? await readAddedSlots(context, anchors)
     : undefined
   try {
-    return withAdded(anchors.build(values, clock.now()), slots)
+    return withRotary(
+      withAdded(anchors.build(values, clock.now()), slots),
+      rotary
+    )
   } catch {
     throw new MachineError(
       "rejected",
@@ -74,17 +78,44 @@ export async function readAnchorValues(
   context: OperationContext,
   anchors: AnchorSettings
 ): Promise<number[]> {
+  const values = await readSettings(context, anchors, anchors.keys, false)
+  return values.map((value) => value ?? 0)
+}
+
+/**
+ * Where the machine has its 4th axis module (`AnchorSettings.rotaryKeys`), undefined when it
+ * keeps none or any of them is unset or invalid.
+ */
+export async function readRotary(
+  context: OperationContext,
+  anchors: AnchorSettings
+): Promise<[number, number, number] | undefined> {
+  if (!anchors.rotaryKeys) return undefined
+  const values = await readSettings(context, anchors, anchors.rotaryKeys, true)
+  const [x, y, z] = values
+  return x === null || y === null || z === null || values.length !== 3
+    ? undefined
+    : [x, y, z]
+}
+
+/** Settings' values, in order; null for one unset or invalid where `optional`, else it fails. */
+async function readSettings(
+  context: OperationContext,
+  anchors: AnchorSettings,
+  keys: readonly string[],
+  optional: boolean
+): Promise<(number | null)[]> {
   const { session, signal } = context
-  const values: number[] = []
+  const values: (number | null)[] = []
   try {
-    for (const key of anchors.keys) {
+    for (const key of keys) {
       const current = session.store.telemetry
       if (current?.state !== "Idle" || current.job !== null)
         throw new MachineError(
           "cancelled",
           "Anchor retrieval stopped because the device is no longer idle. Retry when it is idle."
         )
-      const reply = session.request<number>(
+      const reply = session.request<number | null>(
         [anchors.query(key)],
         (event) => {
           if (event.kind === "config-error")
@@ -106,6 +137,7 @@ export async function readAnchorValues(
           const value = anchors.parse(text, key)
           if (value === undefined)
             return anchors.isReply(text) ? "consumed" : "ignored"
+          if (value === null && optional) return { done: null }
           if (value === null)
             return {
               fail: new MachineError(
@@ -128,6 +160,13 @@ export async function readAnchorValues(
   }
   return values
 }
+
+/** The anchors with where the machine has its 4th axis module, when it keeps that. */
+export const withRotary = (
+  configuration: AnchorConfiguration,
+  rotary: [number, number, number] | undefined
+): AnchorConfiguration =>
+  rotary ? { ...configuration, rotary } : configuration
 
 /** The anchors a machine's places hold, each with its place; the first of an id counts. */
 export function withAdded(
@@ -338,4 +377,62 @@ export async function readSwitches(
   )
   session.drainFor(DRAIN_MS)
   return { report: { ...read, at: clock.now() }, before, after }
+}
+
+const PLAYING_FILE_MS = 5000
+
+/**
+ * The path of the file the machine's player plays, by the firmware's read-only query; null when
+ * it plays none or does not say which. Nothing else is sent.
+ */
+export function readPlayingFile(
+  context: OperationContext
+): Promise<string | null> {
+  const { session, adapter } = context
+  const playing = adapter.job.playing
+  if (!playing) return Promise.resolve(null)
+  return session.request(
+    [playing.query],
+    (event) => {
+      if (event.kind !== "line") return "ignored"
+      const reply = playing.reply(event.line.text)
+      return reply ? { done: reply.path } : "ignored"
+    },
+    {
+      timeoutMs: PLAYING_FILE_MS,
+      timeoutMessage: "The machine did not say which file it plays.",
+      signal: context.signal,
+    }
+  )
+}
+
+/** Whether every axis the machine reports is homed (its homed query and acknowledgement). */
+export function readHomed(
+  context: OperationContext,
+  timeoutMs: number,
+  timeoutMessage: string
+): Promise<boolean> {
+  const { session, adapter } = context
+  let homed: boolean | null = null
+  return session.request<boolean>(
+    [adapter.job.homedQuery],
+    (event) => {
+      if (event.kind !== "line") return "ignored"
+      const parsed = adapter.job.homed(event.line.text)
+      if (parsed) {
+        homed = parsed.homed
+        return parsed.acknowledged ? { done: parsed.homed } : "consumed"
+      }
+      if (event.line.kind === "ack" && homed !== null) return { done: homed }
+      if (FAILURE_LINES.has(event.line.kind))
+        return {
+          fail: new MachineError(
+            "rejected",
+            `The device rejected the homed-axes check: ${excerpt(event.line.text)}`
+          ),
+        }
+      return "ignored"
+    },
+    { timeoutMs, timeoutMessage, signal: context.signal }
+  )
 }

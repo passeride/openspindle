@@ -14,7 +14,10 @@ const STUDIO_LIGHTS = { ambient: 0, key: 1.2, fill: 0.3 } as const
 export type ViewerStageEvents = {
   /** The renderer's new client size, both non-zero: update the camera's projection here. */
   resize: (width: number, height: number) => void
-  /** The renderer could not start: neither WebGPU nor WebGL 2 is available. */
+  /**
+   * The renderer could not start, neither WebGPU nor WebGL 2 being available, or it lost its
+   * device later (a GPU reset, a driver update): it draws nothing more.
+   */
   unavailable?: (error: unknown) => void
 }
 
@@ -56,6 +59,16 @@ export class ViewerStage {
     this.loop = createRenderLoop(() => this.started && frame())
     this.observer = new ResizeObserver(this.resize)
     this.observer.observe(container)
+    // A lost device draws nothing more: stop the frames and say so, rather than freeze silently.
+    const deviceLost = renderer.onDeviceLost.bind(renderer)
+    renderer.onDeviceLost = (info) => {
+      deviceLost(info)
+      this.started = false
+      if (!this.disposed)
+        this.events.unavailable?.(
+          new Error(`${info.api} device lost: ${info.message}`)
+        )
+    }
     renderer.init().then(
       () => {
         if (this.disposed) return

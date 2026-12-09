@@ -1,7 +1,11 @@
 import { createDefaultStockLibrary } from "@/domain/stock/catalog"
+import { FIXTURE_KITS } from "@/domain/fixtures/catalog"
+import { seededMaterials } from "@/domain/laser/laser-material"
+import type { LaserMaterialSeed } from "@/domain/laser/laser-material"
 import { loadStarterTools } from "@/app/tools/tool-catalog-store"
 import { createPlate, createPlateSetup } from "@/domain/plate/plate"
 import type { Plate, PlateSetup } from "@/domain/plate/plate"
+import type { Stock } from "@/domain/stock/stock"
 import type { WorkspaceLibrary } from "@/domain/workspace/library"
 import type { WorkspaceState } from "@/domain/workspace/workspace"
 import { projectProfileOf } from "@/domain/workspace/project-profile"
@@ -14,16 +18,34 @@ export const DEFAULT_PROJECT = {
 } as const
 
 /**
- * The plate a new project starts with: the bed and its fixtures, without stock or operations.
- * It is a placeholder: the first plate of the user's own replaces it, keeping the bed and
- * fixtures set up on it, and the name given to it (`plates.add`).
+ * The stock new plates start on: the library's default stock, else its first, else the bundled
+ * library's first.
  */
-export function emptyPlate(placement: PlatePlacement): Plate {
+export function defaultStock(
+  library: Pick<WorkspaceLibrary, "stocks" | "defaultStockId">
+): Stock {
+  return (
+    library.stocks.find((stock) => stock.id === library.defaultStockId) ??
+    library.stocks.at(0) ??
+    createDefaultStockLibrary()[0]
+  )
+}
+
+/**
+ * The plate a new project starts with: the bed and its fixtures, on the default stock
+ * (`stockSource` "example", until stock is set up there), without operations; a display-only
+ * plate has no stock. It is a placeholder: the first plate of the user's own replaces it,
+ * keeping the bed and fixtures set up on it, and the name given to it (`plates.add`).
+ */
+export function emptyPlate(
+  placement: PlatePlacement,
+  stock: Stock | null = null
+): Plate {
   return {
     ...createPlate(
       createPlateSetup({
-        stock: null,
-        stockSource: "unspecified",
+        stock: stock && structuredClone(stock),
+        stockSource: stock ? "example" : "unspecified",
         ...placement,
       })
     ),
@@ -35,12 +57,16 @@ export function emptyPlate(placement: PlatePlacement): Plate {
 export const isEmptyPlaceholder = (plate: Plate) =>
   plate.example && !plate.operations.length
 
+/** Whether stock was set up on a plate: it has stock other than the empty plate's default. */
+export const stockSetUp = (setup: PlateSetup) =>
+  !!setup.stock && setup.stockSource !== "example"
+
 /**
  * What plates that replace the empty plate keep of it: its whole setup (the stock and where it
  * sits, the work origin, fixtures, device and anchors) once stock is set up there.
  */
 export const keptSetup = (empty: Plate): PlateSetup | undefined =>
-  empty.setup.stock ? empty.setup : undefined
+  stockSetUp(empty.setup) ? empty.setup : undefined
 
 /**
  * The plate operations start in place of the empty plate, with the setup it keeps
@@ -81,7 +107,25 @@ export function targetPlate(
   )
 }
 
-/** The catalogs' starter tools and the bundled stock library, until the user has their own. */
+/**
+ * The laser materials the machines' kits offer (`MachineLaser.materials`): the vendors' reference
+ * settings and those found on the machines, each once.
+ */
+export function referenceLaserMaterials(): LaserMaterialSeed[] {
+  const seen = new Set<string>()
+  return FIXTURE_KITS.flatMap((kit) => kit.laser?.materials ?? []).filter(
+    (material) => {
+      if (seen.has(material.id)) return false
+      seen.add(material.id)
+      return true
+    }
+  )
+}
+
+/**
+ * The catalogs' starter tools, the bundled stock library and the kits' reference laser materials,
+ * until the user has their own.
+ */
 export async function loadDefaultLibrary(): Promise<WorkspaceLibrary> {
   // A broken catalog asset must not stop the app; the tool library reports it.
   const tools = await loadStarterTools().catch(() => [])
@@ -91,6 +135,7 @@ export async function loadDefaultLibrary(): Promise<WorkspaceLibrary> {
     stocks,
     defaultToolId: tools.at(0)?.id ?? null,
     defaultStockId: stocks.at(0)?.id ?? null,
+    laserMaterials: seededMaterials(referenceLaserMaterials(), tools),
   }
 }
 

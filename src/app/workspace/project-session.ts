@@ -8,7 +8,7 @@ import { projectProfileOf } from "@/domain/workspace/project-profile"
 import { profileBedSetupAnchors } from "@/domain/fixtures/profiles"
 import { bedSetupPlacement } from "@/app/fixtures/fixture-library-store"
 import type { ProfileAnchors } from "@/app/fixtures/fixture-library-store"
-import { emptyPlate, newProject } from "./defaults"
+import { defaultStock, emptyPlate, newProject } from "./defaults"
 import type { PlatePlacement } from "./import-program"
 import type { WorkspaceStore } from "./store"
 
@@ -58,15 +58,16 @@ export function markProjectSaved(state: WorkspaceState) {
 
 /**
  * Replaces the project with a new one on the same libraries, the one the app starts with: the
- * bed as its empty plate 1, set up with `placement` (the selected fixture profile's). The
+ * bed as its empty plate 1 on the default stock, set up with `placement` (the selected fixture
+ * profile's). The
  * project counts as saved only once the replacement itself goes through.
  */
 export function startNewProject(
   workspace: WorkspaceStore,
   placement: PlatePlacement
 ): Result<WorkspaceState> {
-  const plate = emptyPlate(placement)
   const initial = newProject(libraryOf(workspace.state))
+  const plate = emptyPlate(placement, defaultStock(initial))
   const result = workspace.dispatch({
     type: "batch",
     commands: [

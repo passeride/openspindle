@@ -1,5 +1,6 @@
 import { z } from "zod"
 import { AxisSchema } from "./telemetry.ts"
+import type { Telemetry } from "./telemetry.ts"
 
 /**
  * The ranges a machine's manual controls accept, which its firmware adapter declares:
@@ -17,6 +18,8 @@ export const ControlLimitsSchema = z.object({
   /** Feed and spindle overrides, in percent. */
   overrideMin: z.number(),
   overrideMax: z.number(),
+  /** Machine Z a move to coordinates rises to before it goes over in X and Y, mm. */
+  clearanceZ: z.number(),
 })
 export type ControlLimits = z.infer<typeof ControlLimitsSchema>
 
@@ -28,6 +31,12 @@ export const GoToTargetSchema = z.enum([
   "anchor2",
 ])
 export type GoToTarget = z.infer<typeof GoToTargetSchema>
+
+/** The coordinates a move to coordinates is given in: the machine's, or work coordinates. */
+export const MoveFrameSchema = z.enum(["machine", "work"])
+export type MoveFrame = z.infer<typeof MoveFrameSchema>
+
+const coordinate = z.number().finite().min(-10000).max(10000)
 
 const toggle = <TType extends string>(type: TType) =>
   z.strictObject({ type: z.literal(type), enabled: z.boolean() })
@@ -94,6 +103,17 @@ export const MachineCommandSchema = z.discriminatedUnion("type", [
     type: z.literal("goTo"),
     target: GoToTargetSchema,
   }),
+  /**
+   * Up to the clearance height (or staying higher), over to X and Y, then to Z when given, mm,
+   * in machine or work coordinates; a null Z stays at that height.
+   */
+  z.strictObject({
+    type: z.literal("moveTo"),
+    frame: MoveFrameSchema,
+    x: coordinate,
+    y: coordinate,
+    z: coordinate.nullable(),
+  }),
   z.strictObject({
     type: z.literal("spindleStart"),
     rpm: z.int().positive("Spindle target must be a whole number of RPM."),
@@ -143,6 +163,34 @@ export const MachineCommandSchema = z.discriminatedUnion("type", [
   }),
 ])
 export type MachineCommand = z.infer<typeof MachineCommandSchema>
+
+/** A machine position, mm; Z is null where a move to coordinates leaves it. */
+export type MoveTarget = {
+  readonly x: number
+  readonly y: number
+  readonly z: number | null
+}
+
+/**
+ * Where a move to coordinates ends in machine coordinates, mm. Work coordinates are placed where
+ * the machine reports the tool in both, so its work offsets and tool length are the machine's
+ * own; null while it does not report them.
+ */
+export function moveTargetOnMachine(
+  command: { frame: MoveFrame; x: number; y: number; z: number | null },
+  telemetry: Pick<Telemetry, "machine" | "work">
+): MoveTarget | null {
+  if (command.frame === "machine")
+    return { x: command.x, y: command.y, z: command.z }
+  const { machine, work } = telemetry
+  if (!machine || !work) return null
+  const round = (value: number) => Number(value.toFixed(4)) + 0
+  return {
+    x: round(command.x + machine.x - work.x),
+    y: round(command.y + machine.y - work.y),
+    z: command.z === null ? null : round(command.z + machine.z - work.z),
+  }
+}
 
 const percent = (share: number) => Number((share * 100).toFixed(6))
 const rpm = (value: number) => value.toLocaleString("en-US")
@@ -197,6 +245,7 @@ export const COMMAND_KINDS = [
   "setWork",
   "setOrigin",
   "goTo",
+  "moveTo",
   "spindleStart",
   "spindleStop",
   "light",
@@ -236,6 +285,7 @@ export const COMMAND_LABELS: Record<CommandKind, string> = {
   setWork: "Set work position",
   setOrigin: "Set work origin",
   goTo: "Go to",
+  moveTo: "Go to coordinates",
   spindleStart: "Start spindle",
   spindleStop: "Stop spindle",
   light: "Work light",

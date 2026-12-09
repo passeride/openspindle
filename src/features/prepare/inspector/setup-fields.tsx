@@ -12,7 +12,18 @@ import { OptionSelect } from "@/components/option-select"
 import { Hint } from "@/components/workspace/hint"
 import { ASSIST_KEYS, ASSIST_LABELS } from "@/machine/contract"
 import type { AssistMode } from "@/machine/contract"
-import type { PlateSetup } from "@/domain/plate/plate"
+import {
+  DEFAULT_HOLD_DOWN,
+  HOLD_DOWN_RELEASE_LABELS,
+  HOLD_DOWN_SOURCE_LABELS,
+  plateHoldDown,
+} from "@/domain/plate/hold-down"
+import type { PlateHoldDown, PlateSetup } from "@/domain/plate/plate"
+import {
+  moveSetupItem,
+  ownMountPoints,
+  setupItems,
+} from "@/domain/plate/setup-items"
 import { COORDINATE_LIMIT } from "@/domain/primitives"
 import type { Point3 } from "@/domain/primitives"
 import type { MachineAction } from "@/features/job/job-hooks"
@@ -55,7 +66,7 @@ const isPoint = (value: readonly number[]): value is Point3 =>
   )
 
 const STOCK_ANCHOR_HINT =
-  "Where the stock sits: its front-left bottom corner, in bed coordinates from Anchor 1 or relative to another stored anchor."
+  "Where the stock sits: its front-left bottom corner, in bed coordinates from Anchor 1 or relative to another stored anchor. Place on fixture point puts that corner on a fixture's point, such as a vise jaw's face or step, or the middle of the stock's left end on a 4th axis's jaw seat, centred on its axis; the work origin moves with the stock."
 
 const WORK_ORIGIN_HINT =
   "The plate's NC zero, which every operation machines from. Run sets its X and Y once the plate's anchors are read from its device; until then, set the physical work zero on Device. On Machine Origin, Run leaves X and Y where the machine keeps them. Read device puts its X and Y where the connected device keeps its work zero."
@@ -63,12 +74,34 @@ const WORK_ORIGIN_HINT =
 const MACHINE_ORIGIN_LOCK =
   "The machine's own work zero: Run does not set it. Read device to show where it is now."
 
+/**
+ * The points of the plate's fixtures stock can be put on, in bed millimetres: their corners,
+ * faces and datums, not the holes, slots and pins they mount by.
+ */
+function fixturePoints(setup: PlateSetup) {
+  return setupItems(setup).flatMap((item) =>
+    item.ref.kind === "fixture"
+      ? ownMountPoints(setup, item.ref, null)
+          .filter((point) => !point.feature)
+          .map((point) => ({
+            value: `${item.key}/${point.id}`,
+            label: `${item.name} · ${point.name}`,
+            position: point.position,
+            centresStock: point.centresStock === true,
+          }))
+      : []
+  )
+}
+
 /** Where the stock sits on the bed, by its anchor, like each fixture. */
 export function StockPlacementFields({
   setup,
   disabled,
   onChange,
 }: SetupFieldsProps) {
+  const id = useId()
+  const points = fixturePoints(setup)
+  const placeDisabled = disabled || !setup.stock || !points.length
   return (
     <AnchorPlacementFields
       name="Stock"
@@ -79,7 +112,44 @@ export function StockPlacementFields({
       disabled={disabled}
       onChange={(stockAnchor) => onChange({ stockAnchor })}
       onRelativeToChange={(stockRelativeTo) => onChange({ stockRelativeTo })}
-    />
+    >
+      <Field data-disabled={placeDisabled}>
+        <FieldLabel className="sr-only" htmlFor={`${id}-place`}>
+          Place stock on fixture point
+        </FieldLabel>
+        <OptionSelect
+          id={`${id}-place`}
+          className="w-full"
+          aria-label="Place stock on fixture point"
+          options={[
+            { value: "", label: "Place on fixture point…" },
+            ...points.map(({ value, label }) => ({ value, label })),
+          ]}
+          value=""
+          disabled={placeDisabled}
+          onValueChange={(value) => {
+            const point = points.find((item) => item.value === value)
+            if (!point || !setup.stock) return
+            const { depth, height } = setup.stock
+            // A seat on a rotation axis takes the middle of the stock's left end.
+            const corner = point.centresStock
+              ? [
+                  point.position[0],
+                  point.position[1] - depth / 2,
+                  point.position[2] - height / 2,
+                ]
+              : point.position
+            const delta = corner.map(
+              (coordinate, axis) => coordinate - setup.stockAnchor[axis]
+            ) as Point3
+            const moved = moveSetupItem(setup, { kind: "stock" }, delta)
+            if (!moved.ok) return
+            const { stockAnchor, workOrigin } = moved.value
+            onChange({ stockAnchor, workOrigin })
+          }}
+        />
+      </Field>
+    </AnchorPlacementFields>
   )
 }
 
@@ -232,6 +302,69 @@ export function AssistFields({ setup, disabled, onChange }: SetupFieldsProps) {
           Bed clean moves XY at the program’s final Z.
         </FieldDescription>
       )}
+    </FieldSet>
+  )
+}
+
+const HOLD_DOWN_HINT =
+  "The vacuum bed's suction, on the machine's vacuum port with the hoses on the back of the machine reversed. On the machine port, the program switches it on before the first cut and keeps it on through tool changes, probing and pauses to the end of the plate. The machine reports only its port: the vacuum's own switch can keep it running, or stop it, either way."
+
+const SOURCE_OPTIONS = (
+  Object.keys(HOLD_DOWN_SOURCE_LABELS) as PlateHoldDown["source"][]
+).map((value) => ({ value, label: HOLD_DOWN_SOURCE_LABELS[value] }))
+
+const RELEASE_OPTIONS = (
+  Object.keys(HOLD_DOWN_RELEASE_LABELS) as PlateHoldDown["release"][]
+).map((value) => ({ value, label: HOLD_DOWN_RELEASE_LABELS[value] }))
+
+/** How a vacuum bed holds the plate's stock: what switches the vacuum, and when it goes off. */
+export function HoldDownFields({
+  setup,
+  disabled,
+  onChange,
+}: SetupFieldsProps) {
+  const id = useId()
+  const holdDown = plateHoldDown(setup)
+  if (!holdDown) return null
+  const settings = setup.holdDown ?? DEFAULT_HOLD_DOWN
+  const change = (patch: Partial<PlateHoldDown>) =>
+    onChange({ holdDown: { ...settings, ...patch } })
+  return (
+    <FieldSet aria-label="Vacuum bed">
+      <FieldLegend>
+        <Hint text={HOLD_DOWN_HINT}>Vacuum bed</Hint>
+      </FieldLegend>
+      <FieldGroup className="gap-3">
+        <Field data-disabled={disabled}>
+          <FieldLabel htmlFor={`${id}-source`}>Vacuum source</FieldLabel>
+          <OptionSelect
+            id={`${id}-source`}
+            className="w-full min-w-0"
+            options={SOURCE_OPTIONS}
+            value={settings.source}
+            disabled={disabled}
+            onValueChange={(source) => change({ source })}
+          />
+        </Field>
+        {settings.source === "port" && (
+          <Field data-disabled={disabled}>
+            <FieldLabel htmlFor={`${id}-release`}>Release vacuum</FieldLabel>
+            <OptionSelect
+              id={`${id}-release`}
+              className="w-full min-w-0"
+              options={RELEASE_OPTIONS}
+              value={settings.release}
+              disabled={disabled}
+              onValueChange={(release) => change({ release })}
+            />
+          </Field>
+        )}
+      </FieldGroup>
+      <FieldDescription>
+        {settings.source === "port"
+          ? "Dust extraction is off while the hoses are reversed."
+          : "Switch the vacuum on before Run and off once the parts are lifted. Dust extraction is off while the hoses are reversed."}
+      </FieldDescription>
     </FieldSet>
   )
 }

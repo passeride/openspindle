@@ -30,6 +30,7 @@ import {
   AnchorConfigurationSchema,
   WriteConfigurationRequestSchema,
   disconnectedSnapshot,
+  LASER_INSTALLED_REASON,
   isJobActive,
   isSimulator,
   isTerminalJobPhase,
@@ -44,6 +45,7 @@ import {
 import type {
   Activity,
   AnchorConfiguration,
+  Availability,
   ConnectTarget,
   ConsoleEntry,
   HeightMap,
@@ -81,6 +83,7 @@ import { MachineError, abortError, cancelled } from "./errors.ts"
 import type { PartedCompletion } from "./parted-completion.ts"
 import { syncClock } from "./operations/clock.ts"
 import { executeCommand } from "./operations/command.ts"
+import { executeMoveTo } from "./operations/move-to.ts"
 import { sendConsoleLine } from "./operations/console.ts"
 import type { OperationContext } from "./operations/context.ts"
 import {
@@ -92,6 +95,7 @@ import type { JobRunnerHooks } from "./operations/job-runner.ts"
 import {
   readAnchorConfiguration,
   readHeightMap,
+  readPlayingFile,
   readSwitches,
 } from "./operations/reads.ts"
 import {
@@ -114,6 +118,21 @@ const RESET_SEND_MS = 300
 const RESET_FIRST_ATTEMPT_MS = 5000
 const RESET_RETRY_MS = 3000
 const RESET_GIVE_UP_MS = 90_000
+/**
+ * After a network connection drops on its own, the same device is connected again with these
+ * waits, doubling with some jitter, for up to ten minutes. Connecting only reads status.
+ */
+const RECONNECT_FIRST_MS = 2000
+const RECONNECT_MAX_MS = 30_000
+const RECONNECT_GIVE_UP_MS = 10 * 60_000
+/** Job phases from the play on, in which a lost connection may leave the program playing. */
+const PLAYED_PHASES: ReadonlySet<JobState["phase"]> = new Set([
+  "starting",
+  "running",
+  "paused",
+  "finishing",
+  "cleaning",
+])
 /** Prepared programs kept for their source: the Job tab checks its program whenever it opens. */
 const PREPARED_KEPT = 4
 /** Why leaving a running job waits for the user's confirmation, in the quit prompt's words. */
@@ -168,6 +187,32 @@ function parse<TSchema extends z.ZodType>(
 const message = (error: unknown, fallback: string) =>
   error instanceof Error ? error.message : fallback
 
+/** "part 2 of 3" for a program sent in parts, "the program" for one sent whole. */
+function partName(index: number, count: number): string {
+  if (count === 1) return "the program"
+  return `part ${index + 1} of ${count}`
+}
+
+/** What a job followed up after a lost connection did not receive. */
+const NOT_RECEIVED =
+  "What the machine reported while disconnected (faults, measurements, the lines it played) was not received."
+
+/** Why a job the connection was lost under cannot be followed again, from what the machine says. */
+function interruptedOutcome(
+  interrupted: InterruptedJob,
+  playing: string | null,
+  telemetry: Telemetry
+): string {
+  const part = partName(interrupted.part, interrupted.tracker.parts.length)
+  if (playing !== null)
+    return `When the connection came back, the machine was playing another file (${playing}), not ${part}'s. How the job ended is unknown; check the machine and the part.`
+  if (telemetry.state === "Alarm" || telemetry.state === "Sleep")
+    return `When the connection came back, the machine was in ${telemetry.state} and no longer played ${part}: it may have been aborted meanwhile. Check the machine and the part.`
+  if (interrupted.played)
+    return `The machine had played the last line of ${part} when the connection was lost, and no longer played it when the connection came back (${telemetry.state}). Its end was not observed; check the part.`
+  return `When the connection came back, the machine no longer played ${part} (${telemetry.state}). Whether it finished or was stopped meanwhile is unknown; check the machine and the part.`
+}
+
 export type ControllerOptions = {
   readonly adapter?: FirmwareAdapter
   /**
@@ -183,6 +228,43 @@ const FAST_PHASES: ReadonlySet<JobState["phase"]> = new Set([
   "finishing",
   "cleaning",
 ])
+
+/** What a job's later parts play with, until it ends. */
+type RunningJob = {
+  readonly request: RunRequest
+  readonly program: PreparedProgram
+  bedCleanBefore: boolean | null
+}
+
+/** A job whose connection dropped while its program played, until its outcome is known. */
+type InterruptedJob = {
+  readonly jobId: string
+  /** The file of the part that played. */
+  readonly path: string
+  /** The part followed: the one playing, or the one that completed before the next started. */
+  readonly part: number
+  /** The part had completed and the next had not been played. */
+  readonly completed: boolean
+  /** The part had played its last line (its done snapshot was seen), or completed. */
+  readonly played: boolean
+  readonly machine: string
+  readonly tracker: PartedCompletion
+  readonly running: RunningJob
+}
+
+/** A job a lost connection ended unverified with parts left, which Continue takes up. */
+type ResumableJob = {
+  readonly jobId: string
+  readonly machine: string
+  readonly tracker: PartedCompletion
+  readonly running: RunningJob
+}
+
+/** What a connection made again after one dropped keeps of it. */
+type Inherited = {
+  readonly lockout: string | null
+  readonly restartNeeded: boolean
+}
 
 /**
  * The only owner of the machine connection (Facade). Every request passes the same
@@ -219,11 +301,18 @@ export class MachineController {
   private probeRead: { before: Telemetry; changed: boolean } | null = null
   private tracker: PartedCompletion | null = null
   /** What the job's later parts play with, until it ends. */
-  private running: {
-    readonly request: RunRequest
-    readonly program: PreparedProgram
-    bedCleanBefore: boolean | null
-  } | null = null
+  private running: RunningJob | null = null
+  /**
+   * The job a dropped connection left `lost`: once connected again, it is followed again if the
+   * machine still plays its file, else ended as unverified.
+   */
+  private interrupted: InterruptedJob | null = null
+  /** The job such a connection ended unverified with parts left to play, until Continue or Dismiss. */
+  private resumable: ResumableJob | null = null
+  /** Connections on which the interrupted job was looked for. */
+  private readonly reconciled = new WeakSet<MachineSession>()
+  /** A dropped network connection is being made again; connecting or disconnecting ends it. */
+  private reconnect: { cancelled: boolean } | null = null
   /** The programs prepared last or being prepared, newest first, found by their source. */
   private preparedPrograms: {
     readonly source: string
@@ -322,6 +411,7 @@ export class MachineController {
     const { confirmed = false, ...target } = parse(ConnectRequestSchema, input)
     if (!this.connectedTo(target)) this.confirmLeavingJob(confirmed, "connect")
     this.endRestart()
+    this.endReconnect()
     if (target.transport === "serial" || target.name !== undefined)
       return this.open(target, confirmed)
     const disconnects = this.disconnects
@@ -336,7 +426,8 @@ export class MachineController {
 
   private open(
     target: ConnectTarget,
-    confirmed = false
+    confirmed = false,
+    inherited: Inherited | null = null
   ): Promise<MachineSnapshot> {
     const existing = this.session
     if (this.connectedTo(target)) return Promise.resolve(this.snapshot())
@@ -364,6 +455,9 @@ export class MachineController {
             if (this.session !== session) return
             identified = true
             this.lastError = null
+            // Made again on its own, a connection keeps what nobody has checked yet.
+            if (inherited?.lockout) session.lockout = inherited.lockout
+            if (inherited?.restartNeeded) this.restartNeeded.add(session)
             this.anchorsAttempted = false
             this.clockAttempted = false
             this.anchors = { value: null, reading: false, error: null }
@@ -407,6 +501,7 @@ export class MachineController {
     this.confirmLeavingJob(confirmed, "disconnect")
     this.disconnects++
     this.endRestart()
+    this.endReconnect()
     this.session?.close(null)
     this.lastError = null
     this.publish()
@@ -490,6 +585,59 @@ export class MachineController {
     if (!this.restart) return
     this.restart.cancelled = true
     this.restart = null
+  }
+
+  /**
+   * A network connection that dropped on its own (an error, not Disconnect, Reset or another
+   * connect) is made again to the same device, as connecting by hand would, which only reads
+   * status: the attempts send no command. USB is never reopened on its own. A lockout and a
+   * pending restart carry over, as nobody has checked the machine meanwhile.
+   */
+  private async reconnectAfterLoss(lost: MachineSession) {
+    const device = lost.device
+    if (!device || device.transport === "serial") return
+    const target: ConnectTarget = {
+      host: device.host,
+      port: device.port,
+      name: device.name,
+    }
+    const inherited: Inherited = {
+      lockout: lost.lockout,
+      restartNeeded: this.restartNeeded.has(lost),
+    }
+    this.endReconnect()
+    const reconnect = { cancelled: false }
+    const ended = () => reconnect.cancelled
+    this.reconnect = reconnect
+    this.publish()
+    this.trace.record("note", `Connecting again to ${device.name}`)
+    const giveUpAt = this.ports.clock.now() + RECONNECT_GIVE_UP_MS
+    let wait = RECONNECT_FIRST_MS
+    let connected = false
+    while (!connected && this.ports.clock.now() < giveUpAt) {
+      await this.delay(wait * (0.8 + 0.4 * Math.random()))
+      if (ended()) return
+      try {
+        await this.open(target, false, inherited)
+        connected = true
+      } catch {
+        if (ended()) return
+        wait = Math.min(wait * 2, RECONNECT_MAX_MS)
+      }
+    }
+    if (ended()) return
+    this.reconnect = null
+    if (!connected)
+      this.lastError = `The connection to ${device.name} was lost and could not be made again for ten minutes. Connect again once the machine is reachable.`
+    this.publish()
+  }
+
+  /** Ends the attempts to connect again; an attempt still verifying the device is closed. */
+  private endReconnect() {
+    if (!this.reconnect) return
+    this.reconnect.cancelled = true
+    this.reconnect = null
+    if (this.session && !this.session.ready) this.session.close(null)
   }
 
   private delay(milliseconds: number): Promise<void> {
@@ -794,11 +942,13 @@ export class MachineController {
       )
     if (command.type === "pause") this.tracker?.pauseRequested()
     await this.operate("command", COMMAND_LABELS[command.type], (context) =>
-      executeCommand(
-        context,
-        command,
-        command.type === "lightOffWhenIdle" ? signal : undefined
-      )
+      command.type === "moveTo"
+        ? executeMoveTo(context, command)
+        : executeCommand(
+            context,
+            command,
+            command.type === "lightOffWhenIdle" ? signal : undefined
+          )
     )
     return this.snapshot()
   }
@@ -809,7 +959,7 @@ export class MachineController {
     this.probeSignal.invalidate()
     const issue = this.executionIssue({ kind: "console", source: line })
     if (issue) throw new MachineError("refused", issue)
-    this.admitNow({ key: "console" })
+    this.admitNow({ key: "console", source: line })
     await this.operate("command", "Console command", (context) =>
       sendConsoleLine(context, line)
     )
@@ -1001,10 +1151,14 @@ export class MachineController {
       overdue: false,
       bedClean: null,
       error: null,
+      notes: [],
+      continueWith: null,
       startedAt: now,
       endedAt: null,
     }
     this.running = { request, program, bedCleanBefore: null }
+    this.interrupted = null
+    this.resumable = null
     this.ports.journal?.begin(request, program, this.snapshot())
     this.publish()
     const runSession = this.session
@@ -1103,8 +1257,62 @@ export class MachineController {
       isTerminalJobPhase(this.job.phase)
     ) {
       this.job = null
+      this.interrupted = null
+      this.resumable = null
       this.publish()
     }
+    return this.snapshot()
+  }
+
+  /**
+   * Plays the part after the one a lost connection left unknown, once the user has checked the
+   * machine: the job goes on as if that part had completed, through the same start as between
+   * parts (`continueParts`), and the parts after it follow as before.
+   */
+  continueJob(expectedJobId?: string): MachineSnapshot {
+    const resumable = this.resumable
+    const job = this.job
+    if (
+      !resumable ||
+      !job ||
+      job.id !== resumable.jobId ||
+      (expectedJobId !== undefined && expectedJobId !== job.id) ||
+      job.phase !== "unverified" ||
+      job.continueWith === null
+    )
+      throw new MachineError(
+        "refused",
+        "This job has no part left to continue with."
+      )
+    const device = this.session?.device
+    if (!device || machineId(device) !== resumable.machine)
+      throw new MachineError(
+        "refused",
+        "Connect to the machine the job ran on to continue it."
+      )
+    const telemetry = this.session?.store.telemetry
+    if (!telemetry)
+      throw new MachineError("refused", "Wait for the machine's status.")
+    this.admitNow({ key: "run" })
+    const { tracker, running } = resumable
+    const count = tracker.parts.length
+    if (!tracker.afterLoss())
+      throw new MachineError(
+        "refused",
+        "This job has no part left to continue with."
+      )
+    this.resumable = null
+    this.trace.record(
+      "note",
+      `Job ${job.id}: unverified → continued with part ${job.continueWith + 1} of ${count}`
+    )
+    this.followAgain(
+      tracker,
+      running,
+      job,
+      telemetry,
+      `Continued with ${partName(job.continueWith, count)} by the user after the connection was lost during ${partName(tracker.part, count)}, whose end is unknown. ${NOT_RECEIVED}`
+    )
     return this.snapshot()
   }
 
@@ -1364,6 +1572,7 @@ export class MachineController {
       this.ports.clock.now()
     )
     if (this.tracker) this.applyTracker(this.tracker.status(telemetry))
+    this.maybeFindInterruptedJob(session)
     this.maybeReadAnchorsOnConnect()
     this.scheduleDeferred()
     this.maybeSyncClockOnConnect()
@@ -1407,7 +1616,10 @@ export class MachineController {
     this.resumeCameraAfterStale = null
     this.lastError = error
     this.transfer = null
-    if (this.tracker) this.applyTracker(this.tracker.disconnected())
+    if (this.tracker) {
+      this.keepInterrupted(session)
+      this.applyTracker(this.tracker.disconnected())
+    }
     const lost = new MachineError(
       "connection-lost",
       error ?? "The device was disconnected."
@@ -1416,6 +1628,194 @@ export class MachineController {
     for (const entry of this.deferred.splice(0)) entry.reject(lost)
     this.anchors = { ...this.anchors, reading: false }
     this.publish()
+    // Closed by the app (Disconnect, another connect, Reset), the error is null or a restart waits.
+    if (error !== null && session.device && !this.restart)
+      void this.reconnectAfterLoss(session)
+  }
+
+  /** Keeps the job whose program may play on without the connection, to look for it again. */
+  private keepInterrupted(session: MachineSession) {
+    const job = this.job
+    const tracker = this.tracker
+    const running = this.running
+    // A program streams, or a part completed and the next has not been played.
+    if (
+      !job ||
+      !tracker ||
+      isTerminalJobPhase(tracker.update.phase) ||
+      !running ||
+      running.request.id !== job.id ||
+      running.program.probeCheck ||
+      !session.device ||
+      !PLAYED_PHASES.has(job.phase)
+    )
+      return
+    this.interrupted = {
+      jobId: job.id,
+      path: job.path,
+      part: tracker.part,
+      completed: tracker.partOver,
+      played: tracker.partPlayed,
+      machine: machineId(session.device),
+      tracker,
+      running,
+    }
+  }
+
+  /**
+   * Once per connection with an interrupted job, on fresh status: asks the machine which file it
+   * plays, a read-only query. The same file means the job's program plays on, and the job is
+   * followed again; anything else on the same machine ends it as unverified.
+   */
+  private maybeFindInterruptedJob(session: MachineSession) {
+    const interrupted = this.interrupted
+    if (
+      !interrupted ||
+      this.reconciled.has(session) ||
+      this.activity ||
+      !session.healthy ||
+      session.lockout
+    )
+      return
+    if (this.job?.id !== interrupted.jobId || this.job.phase !== "lost") {
+      this.interrupted = null
+      return
+    }
+    this.reconciled.add(session)
+    // A halted controller has aborted its player, and its player answers no query.
+    const state = session.store.telemetry?.state
+    if (state === "Alarm" || state === "Sleep") {
+      this.settleInterrupted(session, interrupted, null)
+      return
+    }
+    this.trace.record(
+      "note",
+      `Job ${interrupted.jobId}: connected again; asking which file plays`
+    )
+    this.operate("inspection", "Looking for the interrupted job", (context) =>
+      readPlayingFile(context)
+    ).then(
+      (path) => this.settleInterrupted(session, interrupted, path),
+      (error: unknown) => {
+        if (session !== this.session || this.interrupted !== interrupted) return
+        this.trace.record(
+          "note",
+          `Job ${interrupted.jobId}: the playing file was not found (${message(error, "no reply")})`
+        )
+        this.patchJob({
+          error: `Connected again, but the machine did not say which file it plays (${message(error, "no reply")}), so the job is not followed. Check the machine; Stop remains available.`,
+        })
+      }
+    )
+  }
+
+  private settleInterrupted(
+    session: MachineSession,
+    interrupted: InterruptedJob,
+    playing: string | null
+  ) {
+    const job = this.job
+    const telemetry = session.store.telemetry
+    if (
+      session !== this.session ||
+      this.interrupted !== interrupted ||
+      !job ||
+      job.id !== interrupted.jobId ||
+      job.phase !== "lost" ||
+      !telemetry
+    )
+      return
+    const { tracker, running } = interrupted
+    const count = tracker.parts.length
+    const part = partName(interrupted.part, count)
+    if (playing === interrupted.path && !interrupted.completed) {
+      this.interrupted = null
+      this.trace.record(
+        "note",
+        `Job ${job.id}: the machine still plays ${playing}; following it again`
+      )
+      tracker.reconnected()
+      this.followAgain(
+        tracker,
+        running,
+        job,
+        telemetry,
+        `Connection lost during ${part} and made again while the machine still played it; followed again. ${NOT_RECEIVED}`
+      )
+      return
+    }
+    // Another machine says nothing about this job's.
+    if (!session.device || machineId(session.device) !== interrupted.machine)
+      return
+    this.interrupted = null
+    const halted = telemetry.state === "Alarm" || telemetry.state === "Sleep"
+    const next = tracker.nextPart
+    // Played to its last line, and nothing plays now: the part ended, unobserved; the next starts.
+    if (
+      playing === null &&
+      !halted &&
+      interrupted.played &&
+      next !== null &&
+      tracker.afterLoss()
+    ) {
+      this.trace.record(
+        "note",
+        `Job ${job.id}: ${part} had played its last line and no file plays; continuing with part ${next + 1}`
+      )
+      this.followAgain(
+        tracker,
+        running,
+        job,
+        telemetry,
+        `Connection lost after ${part} had played its last line; once connected again the machine played no file, so ${partName(next, count)} started as it would have. The end of ${part} was not observed. ${NOT_RECEIVED}`
+      )
+      return
+    }
+    // Not playing with parts left: the user may continue with the next once the machine is checked.
+    const continueWith = playing === null ? next : null
+    if (continueWith !== null)
+      this.resumable = {
+        jobId: job.id,
+        machine: interrupted.machine,
+        tracker,
+        running,
+      }
+    this.trace.record(
+      "note",
+      `Job ${job.id}: lost → unverified (the machine plays ${playing ?? "no file"})`
+    )
+    const outcome = interruptedOutcome(interrupted, playing, telemetry)
+    this.job = {
+      ...job,
+      phase: "unverified",
+      wait: null,
+      continueWith,
+      error:
+        continueWith === null
+          ? outcome
+          : `${outcome} Continue with part ${continueWith + 1} plays the parts left from there.`,
+    }
+    this.publish()
+  }
+
+  /** Follows the job again with its tracker, noting in its record how and what was missed. */
+  private followAgain(
+    tracker: PartedCompletion,
+    running: RunningJob,
+    job: JobState,
+    telemetry: Telemetry,
+    note: string
+  ) {
+    this.tracker = tracker
+    this.running = running
+    this.job = {
+      ...job,
+      error: null,
+      endedAt: null,
+      continueWith: null,
+      notes: [...job.notes, note].slice(-20),
+    }
+    this.applyTracker(tracker.status(telemetry))
   }
 
   // ── Job tracking ───────────────────────────────────────────────────────
@@ -1565,6 +1965,14 @@ export class MachineController {
   /** The firmware adapter defines when its configuration file can be read or saved. */
   private configurationAdmission(kind: "readAdmit" | "writeAdmit") {
     return this.adapter.configuration?.[kind] ?? null
+  }
+
+  /** The gamepad's spindle start: never with the laser module in (docs/device-controls.md). */
+  private gamepadSpindle(inactive: Availability): Availability {
+    const owned = this.direct?.owner.availability("spindle") ?? inactive
+    const telemetry = this.session?.store.telemetry
+    if (!owned.allowed || telemetry?.laserInstalled !== true) return owned
+    return { allowed: false, deferred: false, reason: LASER_INSTALLED_REASON }
   }
 
   private admissionContext(): AdmissionContext {
@@ -1924,7 +2332,7 @@ export class MachineController {
             ? this.direct.owner.targetRpm
             : null,
         step: this.direct?.owner.availability("step") ?? inactive,
-        spindle: this.direct?.owner.availability("spindle") ?? inactive,
+        spindle: this.gamepadSpindle(inactive),
       },
       connection: {
         id: ready ? this.connectionId(ready) : null,
@@ -1934,6 +2342,7 @@ export class MachineController {
         // Failed attempts while the machine restarts are expected, not errors.
         error: connectionError,
         restarting: this.restart !== null,
+        reconnecting: this.reconnect !== null,
         restartNeeded: ready !== null && this.restartNeeded.has(ready),
       },
       features: ready?.identity

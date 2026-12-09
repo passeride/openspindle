@@ -55,6 +55,14 @@ export const StoredAnchorSetupSchema = z
      * first anchor, in X and Y; [0, 0] where the kit has it.
      */
     bedOffset: AnchorXYSchema,
+    /**
+     * Where the device has its 4th axis module, from its first anchor: the X its chuck seats the
+     * stock at, the Y of its rotation axis, and how far above the axis its Z probe touches the
+     * chuck (`AnchorConfiguration.rotary`); absent when the device keeps none.
+     */
+    rotary: z
+      .tuple([CoordinateSchema, CoordinateSchema, CoordinateSchema])
+      .optional(),
     /** The device's anchors, then those of the plate's bed setup (`withBedSetupAnchors`). */
     anchors: z
       .array(StoredAnchorSchema)
@@ -159,6 +167,7 @@ export function anchorsFromDevice(
       name: anchor.name,
       machinePosition: [anchor.x, anchor.y],
     })),
+    ...(configuration.rotary && { rotary: [...configuration.rotary] }),
   }
 }
 

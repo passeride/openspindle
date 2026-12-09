@@ -136,6 +136,12 @@ export const machineMethods = {
     result: MachineSnapshotSchema,
     timeoutMs: 15_000,
   },
+  // Returns once the next part is claimed; its start shows in later snapshots.
+  "machine.continueJob": {
+    params: z.uuid().optional(),
+    result: MachineSnapshotSchema,
+    timeoutMs: 15_000,
+  },
   // Reads may wait for a running program to end; callers cancel instead of timing out.
   "machine.readAnchors": {
     params: none,

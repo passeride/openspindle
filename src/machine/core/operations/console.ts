@@ -27,7 +27,7 @@ export async function sendConsoleLine(
     context,
     "Timed out waiting for fresh device status. The line was not sent."
   )
-  requireAdmission(context, { key: "console" }, before)
+  requireAdmission(context, { key: "console", source: line }, before)
   requireExecution(context, { kind: "console", source: line })
   const reply = expectAcknowledgement(context, "the line", CONSOLE_REPLY_MS)
   session.send(adapter.consoleLine(line))

@@ -10,6 +10,22 @@ export type QuickFix =
   /** The height map the connected machine applies, with its work Z. */
   | { readonly kind: "show-height-map" }
   | { readonly kind: "edit-operation"; readonly operationId: string }
+  /**
+   * Sets a PCB operation to machine from a side, mirrored about an X on the back, and leaves it
+   * to be generated again (`withSide`, `src/domain/pcb/sides.ts`).
+   */
+  | {
+      readonly kind: "pcb-side"
+      readonly operationId: string
+      readonly side: "front" | "back"
+      readonly mirrorAxis: string | null
+    }
+  /** Adds a Height map probing operation before the plate's copper isolation. */
+  | { readonly kind: "add-height-map" }
+  /** Sizes a height grid to the plate's work area and starts it at its lower-left corner. */
+  | { readonly kind: "fit-grid"; readonly operationId: string }
+  /** Moves a touch-off's point to the middle of the plate's work area. */
+  | { readonly kind: "center-touch-off"; readonly operationId: string }
   /** Changes an operation's NC as one of its machine's program rules offers (`ProgramFix`). */
   | {
       readonly kind: "resolve-rule"

@@ -26,7 +26,13 @@ export interface FirmwareRules {
   run: (telemetry: Telemetry) => string | null
   /** Height maps may also be read while a job waits at a program pause. */
   readHeightMap: (telemetry: Telemetry, job: JobState | null) => string | null
+  /** Whether a typed line starts the spindle (on the Z1, M3), as the firmware reads it. */
+  startsSpindle: (line: string) => boolean
 }
+
+/** Why the spindle may not start whatever else the machine reports. */
+export const LASER_INSTALLED_REASON =
+  "The laser module is installed — the spindle can't run."
 
 /** What admission decides about a request: it goes now, waits for the running program, or is refused, and why. */
 export type Admission =
@@ -48,8 +54,9 @@ export type AdmissionRequest =
         | "readSwitches"
         | "stop"
         | "reset"
-        | "console"
     }
+  /** A typed line, which admission reads for what it starts. */
+  | { readonly key: "console"; readonly source?: string }
 
 /** The machine's state as admission reads it. */
 export type AdmissionContext = {
@@ -99,6 +106,17 @@ type CommandRequest = Extract<AdmissionRequest, { command: MachineCommand }>
 
 const isCommand = (request: AdmissionRequest): request is CommandRequest =>
   "command" in request
+
+/** Whether a request would start the spindle: Start, or a typed line the firmware reads so. */
+function startsSpindle(request: AdmissionRequest, context: AdmissionContext) {
+  if (request.key === "spindleStart") return true
+  return (
+    request.key === "console" &&
+    "source" in request &&
+    request.source !== undefined &&
+    context.rules.startsSpindle(request.source)
+  )
+}
 
 /** Why a command's values fall outside the machine's control limits; null for other requests. */
 const limitsReason = ({ request, context }: CommandSubject) =>
@@ -262,6 +280,20 @@ export const COMMAND_RULES: readonly CommandRule[] = [
     test: ({ request, context }) =>
       request.key === "stop" || isFresh(context.telemetry, context.now),
     explain: () => ({ problem: "Waiting for fresh device status." }),
+  },
+  {
+    id: "machine/laser-installed",
+    stage: "command",
+    label: "No spindle start with the laser module",
+    description:
+      "While the machine reports its laser module in the spindle (or laser mode on), nothing starts the spindle: not Start, not the gamepad, not a typed M3, which in laser mode would switch the laser on instead.",
+    severity: "error",
+    configurable: false,
+    chain: ADMISSION,
+    test: ({ request, context }) =>
+      context.telemetry?.laserInstalled !== true ||
+      !startsSpindle(request, context),
+    explain: () => ({ problem: LASER_INSTALLED_REASON }),
   },
   {
     id: "machine/control-limits",

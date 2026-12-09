@@ -133,6 +133,12 @@ export class MachineGateway {
     return this.controller.dismissJob(expectedJobId)
   }
 
+  /** Only the app continues a job with its next part, which runs a program. */
+  continueJob(expectedJobId?: string): MachineSnapshot {
+    this.requireApp()
+    return this.controller.continueJob(expectedJobId)
+  }
+
   readAnchors(signal?: AbortSignal): Promise<AnchorConfiguration> {
     return this.controller.readAnchors(signal)
   }

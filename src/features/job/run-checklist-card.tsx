@@ -26,8 +26,10 @@ import {
   ItemTitle,
 } from "@/components/ui/item"
 import { ProblemText } from "@/components/workspace/problem-text"
+import { runAllOperations } from "@/app/job/run-selection"
 import { useWorkspaceStore } from "@/app/workspace/workspace-context"
 import { checkPlateDesignRules } from "@/features/design-rules/design-rule-check"
+import { useQuickFix } from "@/features/prepare/quick-fix"
 import { openDialog } from "@/features/shell/dialogs"
 import type { MachineAction } from "./job-hooks"
 import type {
@@ -38,6 +40,7 @@ import type {
   RunIssue,
 } from "./run-checklist"
 import { MachineActionButton, StageCard } from "./stage-card"
+import { confirmedHoldDown } from "./hold-down-state"
 
 const STATUS: Record<RunCheckStatus, { icon: LucideIcon; label: string }> = {
   pass: { icon: CircleCheck, label: "Passes" },
@@ -57,10 +60,14 @@ const CHECK_HELP: Record<string, string> = {
     "Generated and imported operations must be current. Review parameters and generated source after changing tools or setup.",
   "design-rules":
     "Checks the program against the rules enabled in this project, including feed, depth and stock travel. Disabled rules provide no check.",
+  selection:
+    "Run sends only the operations it includes. Operations it leaves out stay on the plate; setup it skips, such as probing work Z or a height map, is not repeated, so the machine keeps what earlier probing set.",
   setup:
     "Work zero and stored anchors must agree with the connected machine. Confirm actual stock position, work Z and workholding separately.",
   transfer:
     "The machine must support how this program is transferred and split at tool changes.",
+  "vacuum-bed":
+    "A vacuum bed holds the stock by suction through the machine's vacuum hoses. The machine reports only its vacuum port: the vacuum's own switch can keep the vacuum running, or stop it, whatever the port reads.",
   machine:
     "The reported machine state must permit Run. Clear the reported cause before trying again; a ready state does not confirm cutter clearance.",
 }
@@ -80,6 +87,49 @@ function ShowDesignRules({
       onClick={() => {
         checkPlateDesignRules(workspace.state, fix.plateId)
         void navigate({ to: "/prepare" })
+      }}
+    >
+      {fix.label}
+    </Button>
+  )
+}
+
+/** Includes every operation of the plate that is not suppressed in Run again. */
+function RunAll({ fix }: { fix: Extract<RunFix, { kind: "run-all" }> }) {
+  const workspace = useWorkspaceStore()
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        const plate = workspace.state.plates.find(
+          ({ id }) => id === fix.plateId
+        )
+        if (plate) runAllOperations(plate)
+      }}
+    >
+      {fix.label}
+    </Button>
+  )
+}
+
+/** Makes a change to the plate a diagnostic offers, which Prepare then shows. */
+function QuickFixAction({
+  fix,
+}: {
+  fix: Extract<RunFix, { kind: "quick-fix" }>
+}) {
+  const workspace = useWorkspaceStore()
+  const quickFix = useQuickFix()
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      onClick={() => {
+        const plate = workspace.state.plates.find(
+          ({ id }) => id === fix.plateId
+        )
+        if (plate) quickFix(plate, fix.fix)
       }}
     >
       {fix.label}
@@ -127,6 +177,20 @@ function RunFixAction({
       )
     case "design-rules":
       return <ShowDesignRules fix={fix} />
+    case "quick-fix":
+      return <QuickFixAction fix={fix} />
+    case "run-all":
+      return <RunAll fix={fix} />
+    case "confirm-hold-down":
+      return (
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => confirmedHoldDown.set(() => fix.plateId)}
+        >
+          {fix.label}
+        </Button>
+      )
     case "height-map":
       return (
         <Button

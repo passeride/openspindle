@@ -3,12 +3,16 @@ import { STOCK_DEPTH_RULES } from "../compile/stock-depth"
 import { ALARM_RULES, DIAGNOSIS_RULES } from "../diagnosis/rules"
 import { PROGRAM_RULES } from "../design-rules/common-rules"
 import { MOVE_RULES } from "../design-rules/move-rules"
+import { SETUP_RULES } from "../design-rules/setup-rules"
+import { STOCK_PLACEMENT_RULES } from "../design-rules/stock-placement-rule-list"
 import { Z1_DIAGNOSIS_RULES } from "../fixtures/makera-z1/diagnosis"
 import { Z1_DESIGN_RULES } from "../fixtures/makera-z1/design-rules"
 import { Z1_RULES } from "../fixtures/makera-z1/program-rules"
 import { PART_RULES } from "../operations/part-rules"
-import { PCB_RULES } from "../pcb/rules"
+import { DOWEL_RULES } from "../operations/dowel-rules"
+import { PCB_RULES, PCB_RUN_RULES } from "../pcb/rules"
 import { Z1_PROBING_RULES } from "../fixtures/makera-z1/probing-rules"
+import { HOLD_DOWN_RULES } from "../plate/hold-down"
 import { PLATE_RUN_RULES } from "../plate/run-rules"
 import { WORK_ORIGIN_RULES } from "../plate/work-origin"
 import { PROBING_RUN_RULES } from "../probing/rules"
@@ -32,6 +36,7 @@ export const RULES: readonly AnyRule[] = [
   ...WORK_ORIGIN_RULES,
   ...PROBING_RUN_RULES,
   ...GRID_RUN_RULES,
+  ...PCB_RUN_RULES,
   ...Z1_PROBING_RULES,
   ...TOOL_RULES,
   ...GRID_RULES,
@@ -40,8 +45,12 @@ export const RULES: readonly AnyRule[] = [
   ...OUTLINE_RULES,
   ...STOCK_DEPTH_RULES,
   ...PCB_RULES,
+  ...DOWEL_RULES,
   ...PART_RULES,
+  ...HOLD_DOWN_RULES,
   ...MOVE_RULES,
+  ...SETUP_RULES,
+  ...STOCK_PLACEMENT_RULES,
   ...PROGRAM_RULES,
   ...Z1_DESIGN_RULES,
   ...Z1_RULES,

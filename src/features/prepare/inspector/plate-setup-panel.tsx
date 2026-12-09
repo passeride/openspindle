@@ -18,6 +18,7 @@ import { useFreshTelemetry } from "@/platform/machine"
 import { useReadAnchorsFix } from "../quick-fix"
 import {
   AssistFields,
+  HoldDownFields,
   StockPlacementFields,
   WorkOriginFields,
 } from "./setup-fields"
@@ -78,7 +79,10 @@ export function PlateStockPanel({ plate }: { plate: Plate }) {
   )
 }
 
-/** The plate's own settings: its name, origin and assists; its stock has a panel of its own. */
+/**
+ * The plate's own settings: its name, origin, how a vacuum bed holds it and its assists; its
+ * stock has a panel of its own.
+ */
 export function PlateSetupPanel({ plate }: { plate: Plate }) {
   const workspace = useWorkspaceStore()
   const index = usePlateIndex(plate.id)
@@ -101,6 +105,7 @@ export function PlateSetupPanel({ plate }: { plate: Plate }) {
         }
       />
       <WorkOriginFields {...props} zLock={zLock} readDevice={readDevice} />
+      <HoldDownFields {...props} />
       <AssistFields {...props} />
     </FieldGroup>
   )

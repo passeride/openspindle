@@ -12,10 +12,30 @@ import { runsOriginRoutine } from "../3d-probe/blocks"
 export const FIRMWARE_ROUTINE = 495
 /** The rectangular grid the firmware probes and compensates with (CartGridStrategy's G32). */
 export const GRID = 32
+/**
+ * M670 sets the firmware's probe settings (ZProbe::on_gcode_received); its Z, `zprobe.max_z`, is
+ * half how far down G32 searches, both for the grid's first touch and at every point
+ * (ZProbe::run_probe, maxz = max_z * 2). It holds until the next M670 or a restart.
+ */
+export const PROBE_SETTINGS = 670
+/** `zprobe.max_z` in Makera's Z1 and Z1 Pro configurations (configZ1.default): 200 mm searches. */
+export const CONFIGURED_MAX_Z = 100
+/**
+ * The width and depth of the 2 × 2 grid that finds the stock before a height map: a micrometre,
+ * below one step of the machine, so it probes where it starts and the height map after it
+ * starts where it would have.
+ */
+export const LOCATE_GRID_SIZE = 0.001
+
 /** Straight probing moves that stop at a touch. */
 export const TOUCH_CODES: readonly number[] = [38.2, 38.3, 38.4, 38.5]
-/** M370 clears height compensation; M494, M494.1 and M494.2 switch the probe's indicator. */
-export const PROBE_SETUP_CODES: readonly number[] = [370, 494, 494.1, 494.2]
+/**
+ * M370 clears height compensation; M494, M494.1 and M494.2 switch the probe's indicator; M491
+ * measures the held probe on the tool setter and halts unless its input fired there.
+ */
+export const PROBE_SETUP_CODES: readonly number[] = [
+  370, 491, 494, 494.1, 494.2,
+]
 
 type Words = readonly Pick<NcWord, "letter" | "value">[]
 
@@ -41,13 +61,56 @@ export function probeFields(
   return values
 }
 
+/** Whether a block is M670 with Z alone: the grid's search limit. */
+export function setsProbeSearch(words: Words): boolean {
+  const values = probeFields(words, ["N", "M", "Z"])
+  return (
+    values !== null && values.get("M") === PROBE_SETTINGS && values.has("Z")
+  )
+}
+
+/**
+ * Whether a block is the grid that finds the stock before a height map: G32 R1 X0 Y0 over a
+ * 2 × 2 grid of `LOCATE_GRID_SIZE`, which leaves the probe its H above the stock where it began.
+ */
+export function isLocateGrid(words: Words): boolean {
+  const values = probeFields(words, [
+    "N",
+    "G",
+    "R",
+    "X",
+    "Y",
+    "A",
+    "B",
+    "I",
+    "J",
+    "H",
+  ])
+  if (!values || !hasCode(words, "G", GRID)) return false
+  const expected: Record<string, number> = {
+    R: 1,
+    X: 0,
+    Y: 0,
+    A: LOCATE_GRID_SIZE,
+    B: LOCATE_GRID_SIZE,
+    I: 2,
+    J: 2,
+  }
+  return (
+    Object.entries(expected).every(
+      ([letter, value]) => values.get(letter) === value
+    ) && values.has("H")
+  )
+}
+
 /** The firmware's own probing (M495): its Z probe has an O offset, its grid an A size. */
 const firmwareProbing = (words: Words, letter: "O" | "A") =>
   hasCode(words, "M", FIRMWARE_ROUTINE) && hasLetter(words, letter)
 
-/** Whether a block probes a grid: G32, or the firmware's auto-leveling. */
+/** Whether a block probes a grid: G32 other than the one finding the stock, or M495's. */
 const probesGrid = (words: Words) =>
-  hasCode(words, "G", GRID) || firmwareProbing(words, "A")
+  (hasCode(words, "G", GRID) && !isLocateGrid(words)) ||
+  firmwareProbing(words, "A")
 
 /** Whether a block touches: a straight probing move, the firmware's Z probe or its 3D probing. */
 const touches = (words: Words) =>

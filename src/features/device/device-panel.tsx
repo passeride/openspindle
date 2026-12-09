@@ -103,6 +103,7 @@ export function DevicePanel({
    * that one again it first sets no tool. A failure shows as the command's error.
    */
   const changeTool = (tool: number) => {
+    if (tool < 0) return
     const change: MachineCommand = { type: "changeTool", tool }
     if (!allowed(change)) return
     setNotice("")
@@ -117,6 +118,7 @@ export function DevicePanel({
 
   let state = "Disconnected"
   if (snapshot.connection.restarting) state = "Restarting"
+  if (snapshot.connection.reconnecting) state = "Reconnecting"
   if (device) state = telemetry ? telemetry.state : "Waiting for status"
   if (device && snapshot.connection.health === "stale")
     state = "Status unavailable"
@@ -223,6 +225,15 @@ export function DevicePanel({
           <AlertDescription>
             The machine is restarting. Spinnvill connects to it again once it is
             back.
+          </AlertDescription>
+        </Alert>
+      )}
+      {snapshot.connection.reconnecting && (
+        <Alert role="status">
+          <LoaderCircle className="animate-spin" />
+          <AlertDescription>
+            The connection was lost. Spinnvill connects to the machine again
+            once it answers.
           </AlertDescription>
         </Alert>
       )}

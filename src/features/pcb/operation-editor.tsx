@@ -30,6 +30,14 @@ import {
 import { MeasurementInput } from "@/components/workspace/measurement-input"
 import { ToolCard } from "@/components/workspace/tool-card"
 import { ToolChoiceDialog } from "./tool-choice-dialog"
+import { LaserMaterialField } from "@/features/laser-materials/laser-material-field"
+import { refOf, settingsOf } from "@/domain/laser/laser-material"
+import type { LaserMaterial } from "@/domain/laser/laser-material"
+import {
+  laserLayerOf,
+  layerSettings,
+  layerValues,
+} from "@/domain/pcb/laser-layer"
 import { usePcb } from "./use-pcb"
 import type { Draft, PcbSession } from "./session"
 import type { PcbSaveMutation } from "./editor"
@@ -59,10 +67,12 @@ import {
   MILL_DRILL,
   drillMethod,
   geometryFields,
+  isBackRole,
   operationGroup,
   operationKind,
   operationKindLabel,
   operationKinds,
+  operationPreset,
   operationRole,
   recommendedKinds,
   toolFields,
@@ -207,7 +217,7 @@ function effectiveValues(
   // Cutting values come from the library or an explicit edit, never example defaults.
   for (const key of toolFields(role, method)) values[key] = ""
   if (tool) {
-    const preset = tool.presets.find((item) => item.id === data.presetId)
+    const preset = operationPreset(tool, role, method, data.presetId)
     Object.assign(values, toolValues(role, method, tool, preset, data.values))
   }
   Object.assign(values, data.values)
@@ -225,11 +235,13 @@ function recipeKey(data: PCBOperationData, values: Values): string {
     const value = values[parameter.id] as Values[string] | undefined
     if (value !== undefined) relevant[parameter.id] = value
   }
+  // The material its laser settings came from is saved with the program that uses them.
   return stableJson({
     file: data.file,
     values: relevant,
     toolId: data.toolId,
     presetId: data.presetId,
+    laserMaterial: data.laserMaterial ?? null,
   })
 }
 
@@ -250,6 +262,28 @@ const methodParameter = parameters.find(
   (parameter): parameter is SelectParameter =>
     parameter.id === "drillMethod" && parameter.type === "select"
 )
+
+/** The roles the converter generates a program for. */
+const GENERATION_ROLES = [
+  "front",
+  "back",
+  "front-mask",
+  "back-mask",
+  "front-mask-laser",
+  "back-mask-laser",
+  "front-silk",
+  "back-silk",
+  "outline",
+  "drill",
+] as const
+
+/** A laser's power is the user's own: choosing a tool or preset never replaces it. */
+const LASER_POWER: readonly string[] = ["maskLaserPower", "silkLaserPower"]
+
+const isGenerationRole = (
+  role: string
+): role is (typeof GENERATION_ROLES)[number] =>
+  (GENERATION_ROLES as readonly string[]).includes(role)
 
 const isConflict = (error: unknown) =>
   error instanceof RpcError && error.code === "CONFLICT"
@@ -554,14 +588,7 @@ export function OperationEditor({
       }
       // Separate operations share the KiCad origin; never shift one file on its own.
       settings.zeroStart = false
-      if (
-        role !== "front" &&
-        role !== "back" &&
-        role !== "front-mask" &&
-        role !== "back-mask" &&
-        role !== "outline" &&
-        role !== "drill"
-      )
+      if (!isGenerationRole(role))
         throw new Error("Choose an operation before generating its toolpath.")
       const generated = await host.pcb.generate(
         {
@@ -682,7 +709,7 @@ export function OperationEditor({
   function applyTool(selected: Tool, presetId: string | null) {
     if (
       presetId !== null &&
-      !selected.presets.some((item) => item.id === presetId)
+      !operationPreset(selected, role, method, presetId)
     ) {
       setError(
         "This tool or preset has changed. Choose it again from the library."
@@ -692,7 +719,7 @@ export function OperationEditor({
     const overrides: Values = { ...data.values }
     for (const key of cuttingFields) {
       // Mask depth belongs to this operation, independently of its tool or preset.
-      if (key === "maskDepth") continue
+      if (key === "maskDepth" || LASER_POWER.includes(key)) continue
       delete overrides[key]
       // Declining the preset keeps the current cutting values; a new tool brings its size.
       const geometry = geometryFields.includes(key)
@@ -729,8 +756,9 @@ export function OperationEditor({
       changeMethod(nextMethod)
       return
     }
+    const { laserMaterial: _laserMaterial, ...kept } = data
     changeSource({
-      ...data,
+      ...kept,
       file: { ...data.file, role: nextRole },
       toolId: "",
       presetId: "",
@@ -757,8 +785,10 @@ export function OperationEditor({
       const detected = roles.length === 1 ? roles[0] : ""
       // Keeping the operation's identity, a file of another type starts over.
       let next = data
-      if (detected !== role)
-        next = { ...data, values: {}, toolId: "", presetId: "" }
+      if (detected !== role) {
+        const { laserMaterial: _laserMaterial, ...kept } = data
+        next = { ...kept, values: {}, toolId: "", presetId: "" }
+      }
       // Whatever sizes the new file has, the chosen tool keeps the method it was chosen for.
       else if (group === "drilling" && data.toolId)
         next = { ...data, values: { ...data.values, drillMethod: method } }
@@ -839,14 +869,24 @@ export function OperationEditor({
     )
   }
 
+  const layer = laserLayerOf(role)
+
+  function applyMaterial(material: LaserMaterial) {
+    if (!layer) return
+    change({
+      ...data,
+      values: { ...data.values, ...layerValues(settingsOf(material), layer) },
+      laserMaterial: refOf(material),
+    })
+  }
+
   const sourceType = drillFile ? "Excellon" : "Gerber"
   const sourceSize = Math.max(
     1,
     Math.ceil(new TextEncoder().encode(data.file.content).byteLength / 1024)
   )
   const mirrored =
-    role === "back" ||
-    role === "back-mask" ||
+    isBackRole(role) ||
     (role === "drill" && values.drillSide === "back") ||
     (role === "outline" && values.cutSide === "back")
   const mirrorAxis = parameters.find(
@@ -864,6 +904,8 @@ export function OperationEditor({
           selectedToolId={tool?.id ?? ""}
           recommendedKinds={recommendedKinds(role, method)}
           stockMaterial={stock?.material}
+          role={role}
+          method={method}
           onChoose={(selected, presetId) => {
             applyTool(selected, presetId)
             setChoosingTool(false)
@@ -1007,6 +1049,17 @@ export function OperationEditor({
                   onClick={() => void selectTool()}
                 />
               </Field>
+              {layer && (
+                <LaserMaterialField
+                  purpose={layer.purpose}
+                  laserId={tool?.id ?? null}
+                  linked={data.laserMaterial}
+                  current={layerSettings(values, layer)}
+                  disabled={inactive || !tool}
+                  onApply={applyMaterial}
+                  onLink={(laserMaterial) => change({ ...data, laserMaterial })}
+                />
+              )}
               {tool && missingCuttingValues.length > 0 && (
                 <FieldDescription>
                   Enter the missing cutting values:{" "}

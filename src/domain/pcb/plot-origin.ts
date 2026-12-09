@@ -5,8 +5,10 @@ const MM_PER_INCH = 25.4
 /** The origin a PCB file was plotted from, as far as the file tells. */
 export type PlotOrigin = {
   /**
-   * Plotted from KiCad's page origin (`%TF.SameCoordinates,Original*%`) rather than the
-   * drill/place file origin, whose position KiCad writes there instead (`PX…PY…`).
+   * The file says it was plotted from KiCad's page origin (`%TF.SameCoordinates,Original*%`)
+   * rather than the drill/place file origin, whose position KiCad writes there instead
+   * (`PX…PY…`). Only a hint: kicad-cli writes `Original` unless the board itself sets the
+   * drill/place file origin for plotting, also when it plots from that origin.
    */
   readonly pageOrigin: boolean
   /** The least and most X and Y of its coordinates, mm; null where it has none it can read. */

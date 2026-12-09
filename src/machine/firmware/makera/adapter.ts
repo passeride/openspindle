@@ -43,6 +43,7 @@ import { parseMakeraHeightMap } from "./height-map.ts"
 import { MakeraInterpreter } from "./interpreter.ts"
 import {
   parseDroppedLine,
+  parsePlayingFile,
   parseFileSize,
   parseHomedReport,
   parseSwitchReport,
@@ -54,6 +55,7 @@ import {
   assessMakeraPhysicalProgram,
 } from "./execution-safety.ts"
 import {
+  CLEARANCE_Z,
   MACHINE_Z,
   z1WorkBounds,
 } from "../../../domain/fixtures/makera-z1/work-envelope.ts"
@@ -133,6 +135,8 @@ const makeraJob: JobProtocol = {
   play: (path) => command(`play ${path}`),
   playedFileSize: parseFileSize,
   droppedLine: parseDroppedLine,
+  // Player.cpp prints the playing file's path in reply to `progress`, and changes nothing.
+  playing: { query: command("progress"), reply: parsePlayingFile },
   createCompletion: (program, bedClean, now) =>
     new MakeraCompletion(program, bedClean, now),
 }
@@ -144,8 +148,14 @@ const ANCHOR_KEYS = [
   "coordinate.anchor2_offset_x",
   "coordinate.anchor2_offset_y",
 ] as const
+/** Where the 4th axis module is: its seat's X and axis's Y from Anchor 1, its probe's Z. */
+const ROTARY_KEYS = [
+  "coordinate.rotation_offset_x",
+  "coordinate.rotation_offset_y",
+  "coordinate.rotation_offset_z",
+] as const
 const ANCHOR_REPLY =
-  /^(sd|cached): (coordinate\.anchor(?:1_[xy]|2_offset_[xy])) is (?:set to (.*)|not in config)$/
+  /^(sd|cached): (coordinate\.(?:anchor(?:1_[xy]|2_offset_[xy])|rotation_offset_[xyz])) is (?:set to (.*)|not in config)$/
 /** Configurator.cpp's answers to `config-set sd`: the value it wrote, or no room on its line. */
 const ANCHOR_SET_REPLY =
   /^sd: (coordinate\.anchor(?:1_[xy]|2_offset_[xy])) (?:has been set to (.*)|not enough space to overwrite existing key\/value)$/
@@ -288,6 +298,7 @@ export const makeraAdapter: FirmwareAdapter = {
     spindleRpmMax: SIMULATOR_SPINDLE_LIMITS.max,
     overrideMin: 50,
     overrideMax: 150,
+    clearanceZ: CLEARANCE_Z,
   },
   prepareProgram: prepareMakeraProgram,
   executionIssue: makeraExecutionIssue,
@@ -345,6 +356,7 @@ export const makeraAdapter: FirmwareAdapter = {
         ? null
         : "The device must be idle with no active program.",
     keys: ANCHOR_KEYS,
+    rotaryKeys: ROTARY_KEYS,
     // Explicitly the persisted SD source; "cached" replies belong to other clients' reads.
     query: (key) => command(`config-get sd ${key}`),
     parse(text, key) {

@@ -7,7 +7,13 @@ import type { BoundProbe, ProbingMethod } from "../../../probing/strategy"
 import { plateGridParams } from "../../../probing/tasks/grid/fit"
 import type { GridParams, GridSpecs } from "../../../probing/tasks/grid/params"
 import { planGrid } from "../../../probing/tasks/grid/plan"
+import type { Plate } from "../../../plate/plate"
 import { firmwareMillimetres } from "../probing-nc"
+import {
+  CONFIGURED_MAX_Z,
+  LOCATE_GRID_SIZE,
+  PROBE_SETTINGS,
+} from "../wired-probe/blocks"
 import { CLEARANCE_Z } from "../wired-probe/travel"
 
 /**
@@ -83,7 +89,7 @@ const FIRMWARE_INTRODUCTION = [
 const POSITION_PROBE =
   "; Position probe above the lower-left grid corner; confirm initial Z and travel."
 const PRECAUTIONS = [
-  "; Check firmware probe speeds, maximum travel, offsets and initial_height.",
+  "; Check firmware probe speeds, offsets and initial_height.",
   "; Keep the entire grid and clearance moves within stock and clear of fixtures.",
   "; G32 measures real heights internally and enables compensation; no work-zero is set.",
 ]
@@ -121,6 +127,40 @@ function anchorTravel({ anchor, source, machine }: AnchorStart): string[] {
   ]
 }
 
+/**
+ * How far below the first touch each grid point searches at most, mm: a stock surface that drops
+ * further than this is no surface to compensate for, and a probe that reads nothing there, such
+ * as a conductive probe whose ground clip came off, must not be driven into the stock.
+ */
+const SEARCH_BELOW = 2
+
+/** SEARCH_BELOW, or the stock's thickness where that is less: never below the stock's bottom. */
+function searchBelow({ setup }: Pick<Plate, "setup">): number {
+  const stock = setup.stock
+  return stock ? Math.min(SEARCH_BELOW, stock.height) : SEARCH_BELOW
+}
+
+/**
+ * The grid between search limits. The firmware's G32 searches 2 × `zprobe.max_z` down for the
+ * grid's first touch and at every point (ZProbe::run_probe), 200 mm as Makera configures it, and
+ * a point that finds nothing presses on to the end of that. So: with the configured search, a
+ * micrometre grid finds the stock and leaves the probe H above it (CartGridStrategy::findBed);
+ * then M670 limits the search to H plus `below`, and the grid's own first touch and every point
+ * stop `below` under the first touch at most, where one that finds nothing ends the grid ("Probe
+ * failed to complete") without compensating. The configured search is restored after.
+ */
+function boundedGrid(grid: string, clearance: number, below: number) {
+  const mm = firmwareMillimetres
+  return [
+    `; Find the stock, then search at most ${mm(below)} mm below it at each point (M${PROBE_SETTINGS} Z is half the search).`,
+    `M${PROBE_SETTINGS} Z${CONFIGURED_MAX_Z}`,
+    `G32 R1 X0 Y0 A${mm(LOCATE_GRID_SIZE)} B${mm(LOCATE_GRID_SIZE)} I2 J2 H${mm(clearance)}`,
+    `M${PROBE_SETTINGS} Z${mm((clearance + below) / 2)}`,
+    grid,
+    `M${PROBE_SETTINGS} Z${CONFIGURED_MAX_Z}`,
+  ]
+}
+
 /** R1: the grid from where the probe is, the probe position or the G53 target (X0 Y0). */
 function probeBlock({ size, points, clearance }: GridPlan["params"]): string {
   const mm = formatMillimetres
@@ -145,7 +185,7 @@ function firmwareBlock(
  * firmware measures the grid and applies Z compensation. The job starts from the probe's
  * position, or travels to a stored anchor first; from there, on a plate whose program sets work
  * X and Y (`workOriginOnMachine`), the firmware's own auto-leveling (M495) runs it in work
- * coordinates, reporting as it goes.
+ * coordinates, reporting as it goes. Either way the grid's search is limited (`boundedGrid`).
  */
 export const HEIGHT_MAP: ProbingMethod<"grid", GridParams, GridSpecs> = {
   id: "makera-z1/height-map",
@@ -153,7 +193,8 @@ export const HEIGHT_MAP: ProbingMethod<"grid", GridParams, GridSpecs> = {
   strategies: ["height-map"],
   description:
     "The machine probes the grid itself, reports the height map and compensates later cuts for it.",
-  accepts: ({ touch }) => touch === "z",
+  // A Z touch probe in T0, or the 3D probe in T9999, which the firmware runs it with since 1.1.4.
+  accepts: () => true,
   reportsMeasurements: (params, plate) => {
     const plan = planGrid(params, placementContext(plate), GRID_PARAMETERS)
     return plan.ok && plan.start.kind === "anchor" && plan.start.work !== null
@@ -166,6 +207,8 @@ export const HEIGHT_MAP: ProbingMethod<"grid", GridParams, GridSpecs> = {
     const { start } = plan
     const select = machine.nc.select(probe)
     const work = start.kind === "anchor" ? start.work : null
+    const bounded = (grid: string) =>
+      boundedGrid(grid, plan.params.clearance, searchBelow(plate))
     let lines: string[]
     if (start.kind === "probe-position")
       lines = [
@@ -176,7 +219,7 @@ export const HEIGHT_MAP: ProbingMethod<"grid", GridParams, GridSpecs> = {
         ...select,
         LASER_ON,
         GRID_FROM_PROBE,
-        probeBlock(plan.params),
+        ...bounded(probeBlock(plan.params)),
       ]
     else if (work)
       lines = [
@@ -185,7 +228,7 @@ export const HEIGHT_MAP: ProbingMethod<"grid", GridParams, GridSpecs> = {
         ...PRECAUTIONS,
         ...select,
         ...anchorTravel(start),
-        firmwareBlock(plan.params, work),
+        ...bounded(firmwareBlock(plan.params, work)),
       ]
     else
       lines = [
@@ -195,7 +238,7 @@ export const HEIGHT_MAP: ProbingMethod<"grid", GridParams, GridSpecs> = {
         ...select,
         LASER_ON,
         ...anchorTravel(start),
-        probeBlock(plan.params),
+        ...bounded(probeBlock(plan.params)),
       ]
     const review = plan.params.reviewAfterProbe
     if (review) lines.push(...REVIEW_PAUSE)

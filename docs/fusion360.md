@@ -54,13 +54,13 @@ Fusion gives a post neither the part position's distances nor the setup's fixtur
 Its other properties set what the Z1 switches as it machines:
 
 - **Air coolant**: an operation's air coolant runs the spindle fan (`M811 S<power>`, then `M812`), at **Spindle fan power for air coolant**, or nothing. The Z1 has no other coolant, so a post warns when a tool asks for flood or mist.
-- **Vacuum**: the vacuum on the extend-out port (`M851 S<power>`, then `M852`) runs while the spindle runs, for operations whose coolant is **Suction**, or never, at **Vacuum power**.
+- **Vacuum**: the vacuum on the extend-out port (`M851 S<power>`, then `M852`) runs while the spindle runs, for operations whose coolant is **Suction**, or never, at **Vacuum power**. On a plate on a vacuum bed the program holds the vacuum itself, and an operation's `M852` is an error ([design-rules.md](design-rules.md#vacuum-bed-hold-down)): post it with the vacuum set to never.
 
 ## Post compatibility
 
 The add-in uses the NC program's configured postprocessor. It does not install a Makera post, translate a generic post to the Z1 dialect, or certify its output for the machine. Use a machine-compatible post and a single setup/work coordinate system per program. Spinnvill's plate model has one work origin; use separate plates for separate setups.
 
-Successful import and a visible preview do not verify every command a post emits. Spinnvill previews three-axis machining and arcs in any plane, except arcs with absolute centres (`G90.1`); unsupported motion can be absent from the preview. Adding operations or an anchored work-origin preamble can trigger the stricter composition checks, which may reject codes emitted by a generic post. Inspect the source and machine compatibility before running.
+Successful import and a visible preview do not verify every command a post emits. Spinnvill previews three-axis machining and arcs in any plane, except arcs with absolute centres (`G90.1`), and lines that turn a 4th axis (A), drawn on the stock as it turns; unsupported motion can be absent from the preview. Adding operations or an anchored work-origin preamble can trigger the stricter composition checks, which may reject codes emitted by a generic post. Inspect the source and machine compatibility before running.
 
 NC is limited to 10 MiB per program. Unsupported control characters, invalid text and invalid transfer data are refused. The add-in sets the post's **Split file** property to **No splitting** for its own post and restores it afterward: Spinnvill splits programs itself. When a post still writes several files, the add-in takes the whole program named after the NC program; posts with separate subprogram files are refused.
 

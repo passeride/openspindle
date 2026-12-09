@@ -31,8 +31,10 @@ import { DeviceCamera } from "@/components/workspace/device-camera"
 import { SimulatedCamera } from "@/features/viewer/simulated-camera"
 import { Hint } from "@/components/workspace/hint"
 import { ReasonButton } from "@/components/workspace/reason-button"
-import { numberText, toolText } from "./device-format"
+import { numberText, percentText, toolText } from "./device-format"
 
+const FEED_HINT =
+  "The speed of the move the machine is making now, as its planner set it: the F of a cut, the rapid rate on travel moves, 0 while it stands still."
 const TOOL_OFFSET_HINT =
   "The tool's length offset from the tool work Z was set with: where it met the tool setter, less where that tool did."
 
@@ -95,19 +97,28 @@ export function DeviceStatusCard({
         <CardContent>
           <dl className="grid grid-cols-4 gap-4 [&_dd]:font-numeric">
             <div className="flex flex-col gap-1">
-              <dt className="text-muted-foreground">Feed rate</dt>
+              <dt className="text-muted-foreground">
+                <Hint text={FEED_HINT}>Feed rate</Hint>
+              </dt>
               <dd>
                 {numberText(telemetry?.feed)}{" "}
                 <span className="text-muted-foreground">mm/min</span>
               </dd>
             </div>
-            <div className="flex flex-col gap-1">
-              <dt className="text-muted-foreground">Spindle</dt>
-              <dd>
-                {numberText(telemetry?.spindleRpm)}{" "}
-                <span className="text-muted-foreground">rpm</span>
-              </dd>
-            </div>
+            {telemetry?.laserInstalled === true ? (
+              <div className="flex flex-col gap-1">
+                <dt className="text-muted-foreground">Laser</dt>
+                <dd>{percentText(telemetry.laserPower)}</dd>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-1">
+                <dt className="text-muted-foreground">Spindle</dt>
+                <dd>
+                  {numberText(telemetry?.spindleRpm)}{" "}
+                  <span className="text-muted-foreground">rpm</span>
+                </dd>
+              </div>
+            )}
             <div className="flex flex-col gap-1">
               <dt className="text-muted-foreground">Tool</dt>
               <dd>{toolText(telemetry?.tool)}</dd>

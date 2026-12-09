@@ -11,7 +11,7 @@ import type {
 } from "@/machine/contract"
 import { MeasurementInput } from "@/components/workspace/measurement-input"
 import { ReasonButton } from "@/components/workspace/reason-button"
-import { numberText } from "./device-format"
+import { numberText, percentText } from "./device-format"
 import { ControlCard } from "./device-control-card"
 
 /** The target speed field, start/apply and stop, and the actual and requested speeds. */
@@ -39,9 +39,12 @@ export function DeviceSpindleCard({
   const fieldId = useId()
   const rpm = rpmInput === "" ? (suggestedRpm ?? 0) : Number(rpmInput)
   const startSpindle: MachineCommand = { type: "spindleStart", rpm }
+  // With the laser module in, the spindle cannot run: its readings are the laser's.
+  const laser = telemetry?.laserInstalled === true
   let spindleState = "—"
   if (telemetry?.spindleOn != null)
     spindleState = telemetry.spindleOn ? "Running" : "Off"
+  if (laser) spindleState = "Laser installed"
   return (
     <ControlCard
       title="Spindle"
@@ -95,16 +98,29 @@ export function DeviceSpindleCard({
           <Square />
         </ReasonButton>
       </form>
-      <dl className="flex flex-wrap justify-between gap-4 [&_dd]:font-numeric">
-        <div className="flex items-center gap-2">
-          <dt className="text-muted-foreground">Actual</dt>
-          <dd>{numberText(telemetry?.spindleRpm)} rpm</dd>
-        </div>
-        <div className="flex items-center gap-2">
-          <dt className="text-muted-foreground">Requested</dt>
-          <dd>{numberText(telemetry?.spindleTargetRpm)} rpm</dd>
-        </div>
-      </dl>
+      {laser ? (
+        <dl className="flex flex-wrap justify-between gap-4 [&_dd]:font-numeric">
+          <div className="flex items-center gap-2">
+            <dt className="text-muted-foreground">Laser</dt>
+            <dd>{percentText(telemetry.laserPower)}</dd>
+          </div>
+          <div className="flex items-center gap-2">
+            <dt className="text-muted-foreground">Power scale</dt>
+            <dd>{percentText(telemetry.laserPowerScale)}</dd>
+          </div>
+        </dl>
+      ) : (
+        <dl className="flex flex-wrap justify-between gap-4 [&_dd]:font-numeric">
+          <div className="flex items-center gap-2">
+            <dt className="text-muted-foreground">Actual</dt>
+            <dd>{numberText(telemetry?.spindleRpm)} rpm</dd>
+          </div>
+          <div className="flex items-center gap-2">
+            <dt className="text-muted-foreground">Requested</dt>
+            <dd>{numberText(telemetry?.spindleTargetRpm)} rpm</dd>
+          </div>
+        </dl>
+      )}
     </ControlCard>
   )
 }

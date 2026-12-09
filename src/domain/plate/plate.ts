@@ -34,6 +34,7 @@ import type {
 import { StockSchema } from "@/domain/stock/stock"
 import type { Stock } from "@/domain/stock/stock"
 import { OperationSchema } from "../operations/operation"
+import { PcbProgressSchema } from "../pcb/progress"
 import type { Operation } from "../operations/operation"
 import {
   EntityIdSchema,
@@ -49,10 +50,21 @@ export const StockSourceSchema = z.enum([
   "source",
   "assigned",
   "unspecified",
-  // The former example plate's stock: saved projects and exported plates may still carry it.
+  // The default stock a new project's empty plate starts on, until stock is set up there.
   "example",
 ])
 export type StockSource = z.infer<typeof StockSourceSchema>
+
+/**
+ * How a plate on a vacuum bed holds its stock (`plateHoldDown`): what switches the vacuum, the
+ * machine's port from the program or the user at the vacuum, and whether the program releases
+ * it at the end of the job or the user does once the parts are off.
+ */
+export const PlateHoldDownSchema = z.strictObject({
+  source: z.enum(["port", "hand"]),
+  release: z.enum(["confirm", "end"]),
+})
+export type PlateHoldDown = z.infer<typeof PlateHoldDownSchema>
 
 /**
  * Where and how a plate is machined. There is exactly one work origin and one assist
@@ -83,6 +95,8 @@ export const PlateSetupSchema = z
      */
     machineOrigin: z.boolean().optional(),
     assists: PlateAssistsSchema,
+    /** How a vacuum bed holds the stock; absent: the defaults (`DEFAULT_HOLD_DOWN`). */
+    holdDown: PlateHoldDownSchema.optional(),
     /** Run first opens the bounded surface guide; cutting needs a verified continuation. */
     probeBeforeRun: z.boolean().optional(),
     /**
@@ -245,6 +259,8 @@ export const PlateSchema = z
     groups: z.array(GroupSchema).max(500),
     notices: z.array(PlateNoticeSchema).max(NOTICE_LIMIT),
     example: z.boolean(),
+    /** The PCB tab's steps done on the plate's board; absent while none is. */
+    pcbProgress: PcbProgressSchema.optional(),
   })
   .superRefine((plate, context) => {
     for (const issue of plateIssues(plate))

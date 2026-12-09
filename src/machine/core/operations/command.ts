@@ -1,5 +1,6 @@
 import { COMMAND_LABELS } from "../../contract/index.ts"
-import type { MachineCommand } from "../../contract/index.ts"
+import type { MachineCommand, Telemetry } from "../../contract/index.ts"
+import type { CommandPlan } from "../../firmware/adapter.ts"
 import { MachineError, abortError } from "../errors.ts"
 import {
   expectAcknowledgement,
@@ -25,7 +26,7 @@ export async function executeCommand(
   command: MachineCommand,
   preflightSignal?: AbortSignal
 ): Promise<void> {
-  const { session, adapter, clock, signal } = context
+  const { session, adapter, signal } = context
   const label = COMMAND_LABELS[command.type].toLowerCase()
   const brightness = command.type === "lightBrightness"
   const automaticOff = command.type === "lightOffWhenIdle"
@@ -71,7 +72,28 @@ export async function executeCommand(
       kind: "resume",
       program: context.resumeProgram?.() ?? null,
     })
-  const plan = adapter.plan(command, before)
+  let plan = adapter.plan(command, before)
+  for (;;) {
+    await sendVerified(context, plan, label, before, automaticOff, preflight)
+    if (!plan.then) return
+    plan = plan.then
+    // A later leg goes only while the command is still admitted, from where the last one ended.
+    if (signal.aborted) throw abortError(signal)
+    before = session.store.telemetry ?? before
+    requireAdmission(context, { key: command.type, command }, before)
+  }
+}
+
+/** Sends one planned frame and proves it took effect; unverified motion locks the machine out. */
+async function sendVerified(
+  context: OperationContext,
+  plan: CommandPlan,
+  label: string,
+  before: Telemetry,
+  automaticOff: boolean,
+  preflight: OperationContext
+): Promise<void> {
+  const { session, clock, signal } = context
   const streaming = context.streaming()
   const deadline = clock.now() + plan.timeoutMs
   const sent = session.store.sequence
